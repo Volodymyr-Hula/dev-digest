@@ -145,7 +145,7 @@ Priority tags map to the assignment: P1 = acceptance, P2 = quality bar, P3 = ext
   - `no_github_token`: `container.github()` throws `ConfigError`;
   - `rate_limited`: error status 429, or 403 with rate-limit exhaustion;
   - `github_failed`: any other GitHub error.
-- **FR-046** [P3] The service shall cache a successful (non-degraded) prior-PR result in memory, keyed by `(repoId, headSha)`, for `PRIOR_PRS_CACHE_TTL_MS = 10 min`. A repeat page load within the TTL makes no GitHub call. Degraded results are not cached.
+- **FR-046** [P3] The service shall cache a successful (non-degraded) prior-PR result in memory, keyed by `(repoId, PR number, headSha)` (PR number added after pr-self-review: the cached history excludes the requesting PR), for `PRIOR_PRS_CACHE_TTL_MS = 10 min`. A repeat page load within the TTL makes no GitHub call. Degraded results are not cached.
 
 ### Frontend
 - **FR-027** [P1] The Overview tab shall render a "Blast radius" block.
