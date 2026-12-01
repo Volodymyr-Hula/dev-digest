@@ -13,5 +13,4 @@ export const s = {
   topRow: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } satisfies CSSProperties,
   spacer: { flex: 1 } satisfies CSSProperties,
   toggle: { display: "inline-flex", gap: 4 } satisfies CSSProperties,
-  emptyWrap: { padding: 0 } satisfies CSSProperties,
 } as const;

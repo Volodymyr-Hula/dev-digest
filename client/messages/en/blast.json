@@ -24,6 +24,7 @@
   "openOnGitHub": "Open {file} line {line} on GitHub",
   "noCallers": "No callers",
   "degraded": {
+    "unknown": "Blast radius data may be incomplete.",
     "index_partial": "Index is partial: some callers may be missing",
     "index_failed": "Index failed: showing a best-effort scan",
     "no_data": "Repo not indexed yet: showing a best-effort scan",

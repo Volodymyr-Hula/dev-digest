@@ -1,5 +1,5 @@
 /* DegradedBadge — why the blast radius is best-effort (reason → text from the
-   degraded matrix) plus, for the reasons a resync can fix, a resync button.
+   degraded matrix; a generic text when the server gave no reason) plus, for the reasons a resync can fix, a resync button.
    The button POSTs /repos/:id/resync; `onResynced` lets the panel start
    watching the index state. A failed resync is toasted by the global
    MutationCache.onError. */
@@ -33,11 +33,9 @@ export function DegradedBadge({
 
   return (
     <div data-testid="blast-degraded" data-reason={reason} style={s.row}>
-      {reason && (
-        <Badge icon="AlertTriangle" color="var(--warn)" bg="var(--warn-bg)" style={s.badge}>
-          {t(`degraded.${reason}`)}
-        </Badge>
-      )}
+      <Badge icon="AlertTriangle" color="var(--warn)" bg="var(--warn-bg)" style={s.badge}>
+        {t(`degraded.${reason ?? "unknown"}`)}
+      </Badge>
       {canResync && (
         <Button
           size="sm"

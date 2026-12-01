@@ -5,6 +5,3 @@ export const RESYNC_WATCH_MAX_MS = 2 * 60 * 1000;
 export type BlastView = "tree" | "graph";
 
 export const BLAST_VIEWS: readonly BlastView[] = ["tree", "graph"];
-
-/** Views that can be selected today; the toggle shows the others disabled. */
-export const ENABLED_VIEWS: readonly BlastView[] = ["tree", "graph"];
