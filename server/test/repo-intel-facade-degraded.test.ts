@@ -19,6 +19,8 @@ function buildDegradedService(opts: {
   flag: boolean;
   basics?: RepoBasics | null;
   indexStateRow?: IndexState | null;
+  /** Extra / replacement repository reads (e.g. the persistent blast reads). */
+  repoOverrides?: Record<string, unknown>;
 }): RepoIntelService {
   const container = {
     config: { repoIntelEnabled: opts.flag },
@@ -36,9 +38,37 @@ function buildDegradedService(opts: {
     getCachedSymbols: async () => [],
     getCachedSymbolsForFiles: async () => [],
     getCachedReferencesTo: async () => [],
+    ...opts.repoOverrides,
   };
   return svc;
 }
+
+function indexState(status: IndexState['status'], extra: Partial<IndexState> = {}): IndexState {
+  return {
+    repoId: 'r1',
+    status,
+    filesIndexed: 3,
+    filesSkipped: 0,
+    durationMs: 1,
+    lastIndexedSha: 'abc123',
+    indexerVersion: 2,
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+    ...extra,
+  };
+}
+
+/** Persistent-path reads: one changed symbol `A` in src/a.ts with one resolved caller. */
+const persistentReads = {
+  getSymbolRows: async (_repoId: string, paths: string[]) =>
+    paths.includes('src/a.ts')
+      ? [{ path: 'src/a.ts', name: 'A', kind: 'function', line: 1, endLine: 9, exported: true, signature: null }]
+      : [],
+  getResolvedCallers: async () => [
+    { fromPath: 'src/x.ts', toSymbol: 'A', declFile: 'src/a.ts', line: 4, rank: 0.5 },
+  ],
+  getImporters: async () => [],
+  getFileFacts: async () => [],
+};
 
 describe('RepoIntel facade — degraded contract (flag off)', () => {
   it('getUnresolvedReferences → [] when repoIntelEnabled=false', async () => {
@@ -51,7 +81,7 @@ describe('RepoIntel facade — degraded contract (flag off)', () => {
     await expect(svc.getCallerSignatures('r1', ['a.ts'])).resolves.toEqual([]);
   });
 
-  it('getBlastRadius → degraded-but-valid shape (never throws)', async () => {
+  it('getBlastRadius → degraded-but-valid shape, reason flag_off, indexStatus none (never throws)', async () => {
     const svc = buildDegradedService({ flag: false, basics: null });
     const blast = await svc.getBlastRadius('r1', ['a.ts']);
     // Shape (every key present, arrays where arrays go) — consumers assume this.
@@ -59,9 +89,22 @@ describe('RepoIntel facade — degraded contract (flag off)', () => {
     expect(Array.isArray(blast.callers)).toBe(true);
     expect(Array.isArray(blast.impactedEndpoints)).toBe(true);
     expect(blast.degraded).toBe(true);
-    // reason is one of the documented DegradedReason values
-    expect(['flag_off', 'no_data', 'index_failed', 'index_partial', 'repo_too_large'])
-      .toContain(blast.reason);
+    expect(blast.reason).toBe('flag_off');
+    expect(blast.source).toBe('fallback');
+    expect(blast.indexStatus).toBe('none');
+  });
+
+  it('getBlastRadius: the flag outranks a healthy index row (flag_off, not served from the index)', async () => {
+    const svc = buildDegradedService({
+      flag: false,
+      indexStateRow: indexState('full'),
+      repoOverrides: persistentReads,
+    });
+    const blast = await svc.getBlastRadius('r1', ['src/a.ts']);
+    expect(blast.reason).toBe('flag_off');
+    expect(blast.source).toBe('fallback');
+    expect(blast.indexStatus).toBe('none');
+    expect(blast.callers).toEqual([]);
   });
 
   it('getIndexState → degraded row (never throws) when no row exists', async () => {
@@ -121,5 +164,64 @@ describe('RepoIntel facade — degraded contract (flag on, but no data)', () => 
   it('getCallerSignatures with empty changedFiles → []', async () => {
     const svc = buildDegradedService({ flag: true, basics: { id: 'r1', owner: 'a', name: 'b', clonePath: '/tmp' } });
     await expect(svc.getCallerSignatures('r1', [])).resolves.toEqual([]);
+  });
+});
+
+describe('RepoIntel facade — getBlastRadius exact reasons (flag on)', () => {
+  const basics: RepoBasics = { id: 'r1', owner: 'a', name: 'b', defaultBranch: 'main', clonePath: null };
+
+  it.each([
+    ['failed row without a stamped reason', indexState('failed'), 'index_failed', 'failed'],
+    ['degraded row without a stamped reason', indexState('degraded'), 'index_failed', 'degraded'],
+    ['degraded row stamped no_data (no clone)', indexState('degraded', { degradedReason: 'no_data' }), 'no_data', 'degraded'],
+  ] as const)('%s → %s, served by the fallback', async (_name, row, reason, status) => {
+    const svc = buildDegradedService({ flag: true, basics, indexStateRow: row });
+    const blast = await svc.getBlastRadius('r1', ['src/a.ts']);
+    expect(blast.degraded).toBe(true);
+    expect(blast.reason).toBe(reason);
+    expect(blast.source).toBe('fallback');
+    expect(blast.indexStatus).toBe(status);
+  });
+
+  it('no index row → no_data, indexStatus none', async () => {
+    const svc = buildDegradedService({ flag: true, basics, indexStateRow: null });
+    const blast = await svc.getBlastRadius('r1', ['src/a.ts']);
+    expect(blast.degraded).toBe(true);
+    expect(blast.reason).toBe('no_data');
+    expect(blast.source).toBe('fallback');
+    expect(blast.indexStatus).toBe('none');
+  });
+
+  it('partial index → persistent data WITH degraded: true, reason index_partial', async () => {
+    const svc = buildDegradedService({
+      flag: true,
+      basics,
+      indexStateRow: indexState('partial'),
+      repoOverrides: persistentReads,
+    });
+    const blast = await svc.getBlastRadius('r1', ['src/a.ts']);
+    expect(blast.degraded).toBe(true);
+    expect(blast.reason).toBe('index_partial');
+    expect(blast.source).toBe('persistent');
+    expect(blast.indexStatus).toBe('partial');
+    // Data is still served, not dropped.
+    expect(blast.changedSymbols).toEqual([{ file: 'src/a.ts', name: 'A', kind: 'function' }]);
+    expect(blast.callers).toHaveLength(1);
+    expect(blast.callers[0]).toMatchObject({ file: 'src/x.ts', viaSymbol: 'A', viaFile: 'src/a.ts' });
+  });
+
+  it('full index → not degraded, no reason, source persistent', async () => {
+    const svc = buildDegradedService({
+      flag: true,
+      basics,
+      indexStateRow: indexState('full'),
+      repoOverrides: persistentReads,
+    });
+    const blast = await svc.getBlastRadius('r1', ['src/a.ts']);
+    expect(blast.degraded).toBe(false);
+    expect(blast.reason).toBeUndefined();
+    expect(blast.source).toBe('persistent');
+    expect(blast.indexStatus).toBe('full');
+    expect(blast.callers).toHaveLength(1);
   });
 });
