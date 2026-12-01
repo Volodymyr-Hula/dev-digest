@@ -17,7 +17,7 @@ interface CacheEntry {
 
 /** Blast radius of a PR (index reads only, never an LLM) and the merged PRs that touched its files. */
 export class BlastRadiusService {
-  /** (repoId, headSha) → successful prior-PR result. Insertion order = FIFO eviction order. */
+  /** (repoId, PR number, headSha) → successful prior-PR result. Insertion order = FIFO eviction order. */
   private readonly priorCache = new Map<string, CacheEntry>();
 
   constructor(private readonly deps: BlastDeps) {}
@@ -60,12 +60,14 @@ export class BlastRadiusService {
     return parsed.data;
   }
 
-  async getPriorPrs(workspaceId: string, prId: string): Promise<PriorPrsResponse> {
+  async getPriorPrs(workspaceId: string, prId: string, logger?: BlastLogger): Promise<PriorPrsResponse> {
     const { reads } = this.deps;
     const pull = await reads.getPull(workspaceId, prId);
     if (!pull) throw new NotFoundError('Pull request not found');
 
-    const key = `${pull.repoId}:${pull.headSha}`;
+    // The cached history already excludes this PR (`toPriorPrs(..., pull.number, ...)`), so the
+    // key carries the PR number: two PRs sharing a head sha must not share an entry.
+    const key = `${pull.repoId}:${pull.number}:${pull.headSha}`;
     const cached = this.priorCache.get(key);
     if (cached && this.now() - cached.at < PRIOR_PRS_CACHE_TTL_MS) return cached.value;
 
@@ -85,7 +87,12 @@ export class BlastRadiusService {
     } catch (err) {
       // Deliberate degraded 200: GitHub being unavailable must not break the Overview tab.
       // Not cached, so the next load retries.
-      return { history: [], degraded: true, reason: classifyGitHubError(err) };
+      const reason = classifyGitHubError(err);
+      logger?.warn(
+        { prId, repoId: pull.repoId, reason, err: err instanceof Error ? err.message : String(err) },
+        'prior-prs: degraded',
+      );
+      return { history: [], degraded: true, reason };
     }
 
     const parsed = PriorPrsResponse.safeParse(response);

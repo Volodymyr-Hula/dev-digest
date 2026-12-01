@@ -21,6 +21,7 @@ export interface BlastReads {
 /** Pino-compatible sink (`(obj, msg)`); blast lines carry ids and counts only, never PR text. */
 export type BlastLogger = {
   info: (obj: unknown, msg?: string) => void;
+  warn: (obj: unknown, msg?: string) => void;
 };
 
 export interface BlastDeps {

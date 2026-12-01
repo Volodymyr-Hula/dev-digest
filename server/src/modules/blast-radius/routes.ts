@@ -21,6 +21,6 @@ export default async function blastRadiusRoutes(appBase: FastifyInstance) {
 
   app.get('/pulls/:id/prior-prs', { schema: { params: IdParams } }, async (req): Promise<PriorPrsResponse> => {
     const { workspaceId } = await getContext(container, req);
-    return service.getPriorPrs(workspaceId, req.params.id);
+    return service.getPriorPrs(workspaceId, req.params.id, req.log);
   });
 }
