@@ -1,11 +1,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { IntlWrapper } from "@/test/intl";
+import { IntlWrapper, testMessages } from "@/test/intl";
 import { makeCaller, makeImpact } from "@/test/blast";
 import { BlastTree } from "./BlastTree";
 
 afterEach(cleanup);
+
+const msg = testMessages.blast;
 
 const REPO = "acme/payments-api";
 const SHA = "abc123def456";
@@ -82,8 +84,11 @@ describe("BlastTree", () => {
         makeImpact({ endpoints_affected: ["GET /pulls", "POST /login"], crons_affected: ["0 3 * * *", "job:reindex"] }),
       ],
     });
+    // No role or label exists for a chip group, so its container id is the only way to scope a group.
     const endpoints = screen.getByTestId("blast-endpoints");
     const crons = screen.getByTestId("blast-crons");
+    expect(within(endpoints).getByText(msg.endpoints)).toBeInTheDocument();
+    expect(within(crons).getByText(msg.crons)).toBeInTheDocument();
     expect(endpoints).not.toBe(crons);
     expect(within(endpoints).getByText("GET /pulls")).toBeInTheDocument();
     expect(within(endpoints).getByText("POST /login")).toBeInTheDocument();
@@ -95,28 +100,29 @@ describe("BlastTree", () => {
 
   it("shows no endpoint or cron group when the symbol has none, and only the group that has data", () => {
     renderTree({ downstream: [makeImpact({ endpoints_affected: ["GET /pulls"], crons_affected: [] })] });
-    expect(screen.getByTestId("blast-endpoints")).toBeInTheDocument();
-    expect(screen.queryByTestId("blast-crons")).toBeNull();
+    expect(screen.getByText(msg.endpoints)).toBeInTheDocument();
+    expect(screen.getByText("GET /pulls")).toBeInTheDocument();
+    expect(screen.queryByText(msg.crons)).toBeNull();
   });
 
   it("takes the top-N hint from the limit prop, never a hard-coded 20", () => {
     const truncated = [makeImpact({ callers_truncated: true })];
     const { unmount } = renderTree({ downstream: truncated, limit: 7 });
-    expect(screen.getByTestId("blast-top-hint")).toHaveTextContent("Top 7 callers shown");
+    expect(screen.getByText("Top 7 callers shown")).toBeInTheDocument();
     expect(screen.queryByText(/Top 20/)).toBeNull();
     unmount();
 
     renderTree({ downstream: truncated, limit: 50 });
-    expect(screen.getByTestId("blast-top-hint")).toHaveTextContent("Top 50 callers shown");
+    expect(screen.getByText("Top 50 callers shown")).toBeInTheDocument();
   });
 
   it("shows no top-N hint when callers were not truncated or the limit is unknown", () => {
     const { unmount } = renderTree({ downstream: [makeImpact({ callers_truncated: false })], limit: 20 });
-    expect(screen.queryByTestId("blast-top-hint")).toBeNull();
+    expect(screen.queryByText(/callers shown/)).toBeNull();
     unmount();
 
     renderTree({ downstream: [makeImpact({ callers_truncated: true })], limit: undefined });
-    expect(screen.queryByTestId("blast-top-hint")).toBeNull();
+    expect(screen.queryByText(/callers shown/)).toBeNull();
   });
 
   it("shows the caller count with plural forms and a 'no callers' note for an uncalled symbol", () => {

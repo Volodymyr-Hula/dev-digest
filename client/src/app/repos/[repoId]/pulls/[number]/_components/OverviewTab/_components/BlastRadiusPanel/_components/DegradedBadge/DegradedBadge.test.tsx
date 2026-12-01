@@ -70,11 +70,12 @@ describe("DegradedBadge", () => {
     expect(screen.getByText("Index is partial: some callers may be missing")).toBeInTheDocument();
   });
 
-  it("renders neither text nor resync button when the server gave no reason", () => {
+  it("shows the generic fallback text and no resync button when the server gave no reason", () => {
     installApi();
     renderBadge(undefined);
+    expect(screen.getByText(msg.degraded.unknown)).toBeInTheDocument();
+    expect(screen.getByText("Blast radius data may be incomplete.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByTestId("blast-degraded")).toHaveTextContent("");
   });
 
   it("clicking resync POSTs /repos/:id/resync and then calls onResynced", async () => {

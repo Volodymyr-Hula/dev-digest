@@ -262,6 +262,38 @@ describe('BlastRadiusService.getPriorPrs', () => {
     expect(gh.pathPullsCalls).toHaveLength(3);
   });
 
+  it('keys the cache by PR number too: two PRs in one repo with the same head sha never share an entry', async () => {
+    const gh = new MockGitHubClient({
+      pathPulls: [
+        {
+          path: 'src/a.ts',
+          pulls: [pr(42, '2026-05-03T00:00:00Z'), pr(43, '2026-05-02T00:00:00Z'), pr(5, '2026-04-01T00:00:00Z')],
+        },
+      ],
+    });
+    const reads = makeReads({
+      files: ['src/a.ts'],
+      pulls: {
+        prA: { repoId: 'repo-1', headSha: 'sha-same', number: 42 },
+        prB: { repoId: 'repo-1', headSha: 'sha-same', number: 43 },
+      },
+    });
+    const svc = new BlastRadiusService({ reads, repoIntel: noIntel, github: async () => gh, now: makeClock().now });
+
+    const a = await svc.getPriorPrs(WS, 'prA');
+    const b = await svc.getPriorPrs(WS, 'prB');
+
+    // each PR is a miss of its own, and each result excludes only itself
+    expect(gh.pathPullsCalls).toHaveLength(2);
+    expect(a.history.map((h) => h.pr_number)).toEqual([43, 5]);
+    expect(b.history.map((h) => h.pr_number)).toEqual([42, 5]);
+
+    // both are now cached independently, and a cache hit still serves the right PR's answer
+    expect((await svc.getPriorPrs(WS, 'prA')).history.map((h) => h.pr_number)).toEqual([43, 5]);
+    expect((await svc.getPriorPrs(WS, 'prB')).history.map((h) => h.pr_number)).toEqual([42, 5]);
+    expect(gh.pathPullsCalls).toHaveLength(2);
+  });
+
   it('does not cache a degraded result: the next call retries GitHub and a success is then cached', async () => {
     const failing = new MockGitHubClient({ pathPulls: Object.assign(new Error('rate limit'), { status: 429 }) });
     const healthy = new MockGitHubClient();
@@ -284,6 +316,79 @@ describe('BlastRadiusService.getPriorPrs', () => {
 
     await svc.getPriorPrs(WS, 'pr1');
     expect(healthy.pathPullsCalls).toHaveLength(1);
+  });
+
+  it('logs one warn with ids, reason and the error message string when GitHub fails, and still answers degraded', async () => {
+    const failure = Object.assign(new Error('API rate limit exceeded'), { status: 429 });
+    const gh = new MockGitHubClient({ pathPulls: failure });
+    const { logger, info, warn } = makeLogger();
+    const svc = new BlastRadiusService({ reads: makeReads(), repoIntel: noIntel, github: async () => gh });
+
+    const out = await svc.getPriorPrs(WS, 'pr1', logger);
+
+    expect(out).toEqual({ history: [], degraded: true, reason: 'rate_limited' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      { prId: 'pr1', repoId: 'repo-1', reason: 'rate_limited', err: 'API rate limit exceeded' },
+      'prior-prs: degraded',
+    );
+    // message string only: no Error object and no stack leaks into the log line
+    const [fields] = warn.mock.calls[0]!;
+    const err = (fields as { err: unknown }).err;
+    expect(typeof err).toBe('string');
+    expect(err).not.toContain('\n    at ');
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it('logs a non-Error rejection as a string and classifies a missing token as no_github_token', async () => {
+    const { logger, warn } = makeLogger();
+    const svc = new BlastRadiusService({
+      reads: makeReads(),
+      repoIntel: noIntel,
+      github: async () => {
+        throw new ConfigError('GitHub token is not configured');
+      },
+    });
+
+    await svc.getPriorPrs(WS, 'pr1', logger);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      { prId: 'pr1', repoId: 'repo-1', reason: 'no_github_token', err: 'GitHub token is not configured' },
+      'prior-prs: degraded',
+    );
+
+    const raw = new BlastRadiusService({
+      reads: makeReads(),
+      repoIntel: noIntel,
+      github: async () => {
+        throw 'plain failure'; // eslint-disable-line no-throw-literal
+      },
+    });
+    await raw.getPriorPrs(WS, 'pr1', logger);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[1]![0]).toMatchObject({ reason: 'github_failed', err: 'plain failure' });
+  });
+
+  it('does not warn on success, on a cache hit, or when the PR has no changed files', async () => {
+    const { logger, warn } = makeLogger();
+    const svc = new BlastRadiusService({
+      reads: makeReads(),
+      repoIntel: noIntel,
+      github: async () => new MockGitHubClient(),
+      now: makeClock().now,
+    });
+
+    await svc.getPriorPrs(WS, 'pr1', logger);
+    await svc.getPriorPrs(WS, 'pr1', logger);
+    const empty = new BlastRadiusService({
+      reads: makeReads({ files: [] }),
+      repoIntel: noIntel,
+      github: async () => new MockGitHubClient(),
+    });
+    await empty.getPriorPrs(WS, 'pr1', logger);
+
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('returns a degraded 200 body per failure kind instead of throwing', async () => {
@@ -380,7 +485,8 @@ function makeIntel(result: BlastResult) {
 
 function makeLogger() {
   const info = vi.fn<(obj: unknown, msg?: string) => void>();
-  return { logger: { info } satisfies BlastLogger, info };
+  const warn = vi.fn<(obj: unknown, msg?: string) => void>();
+  return { logger: { info, warn } satisfies BlastLogger, info, warn };
 }
 
 describe('BlastRadiusService.getBlast', () => {

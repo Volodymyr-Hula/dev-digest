@@ -70,11 +70,11 @@ describe("BlastRadiusPanel", () => {
     });
     renderPanel();
 
-    expect(await screen.findByTestId("blast-summary")).toBeInTheDocument();
-    expect(screen.getByTestId("blast-stat-symbols")).toHaveTextContent(`3${msg.stat.symbols}`);
-    expect(screen.getByTestId("blast-stat-callers")).toHaveTextContent(`7${msg.stat.callers}`);
-    expect(screen.getByTestId("blast-stat-endpoints")).toHaveTextContent(`2${msg.stat.endpoints}`);
-    expect(screen.getByTestId("blast-stat-crons")).toHaveTextContent(`1${msg.stat.crons}`);
+    // each stat is a list item whose own text is its label; the number sits in a child span
+    expect(await screen.findByText(msg.stat.symbols)).toHaveTextContent(`3${msg.stat.symbols}`);
+    expect(screen.getByText(msg.stat.callers)).toHaveTextContent(`7${msg.stat.callers}`);
+    expect(screen.getByText(msg.stat.endpoints)).toHaveTextContent(`2${msg.stat.endpoints}`);
+    expect(screen.getByText(msg.stat.crons)).toHaveTextContent(`1${msg.stat.crons}`);
     expect(screen.getByRole("region", { name: msg.title })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "src/auth/session.ts:42" })).toHaveAttribute(
       "href",
@@ -82,7 +82,8 @@ describe("BlastRadiusPanel", () => {
     );
     expect(screen.getByText("POST /login")).toBeInTheDocument();
     expect(screen.getByText("job:reindex")).toBeInTheDocument();
-    expect(screen.queryByTestId("blast-degraded")).toBeNull();
+    for (const text of Object.values(msg.degraded)) expect(screen.queryByText(text)).toBeNull();
+    expect(screen.queryByRole("button", { name: msg.resync })).toBeNull();
   });
 
   it("derives the counts from the tree when an older server omits `counts`", async () => {
@@ -102,11 +103,11 @@ describe("BlastRadiusPanel", () => {
     });
     renderPanel();
 
-    expect(await screen.findByTestId("blast-stat-symbols")).toHaveTextContent(`2${msg.stat.symbols}`);
-    expect(screen.getByTestId("blast-stat-callers")).toHaveTextContent(`3${msg.stat.callers}`);
+    expect(await screen.findByText(msg.stat.symbols)).toHaveTextContent(`2${msg.stat.symbols}`);
+    expect(screen.getByText(msg.stat.callers)).toHaveTextContent(`3${msg.stat.callers}`);
     // "GET /a" is reached by both symbols: counted once.
-    expect(screen.getByTestId("blast-stat-endpoints")).toHaveTextContent(`2${msg.stat.endpoints}`);
-    expect(screen.getByTestId("blast-stat-crons")).toHaveTextContent(`0${msg.stat.crons}`);
+    expect(screen.getByText(msg.stat.endpoints)).toHaveTextContent(`2${msg.stat.endpoints}`);
+    expect(screen.getByText(msg.stat.crons)).toHaveTextContent(`0${msg.stat.crons}`);
   });
 
   it("lists symbols sorted by rank (highest first), then by name", async () => {
@@ -121,8 +122,12 @@ describe("BlastRadiusPanel", () => {
     });
     renderPanel();
 
-    const nodes = await screen.findAllByTestId("blast-node");
-    expect(nodes.map((n) => n.getAttribute("data-symbol"))).toEqual(["alpha", "zeta", "lowRank"]);
+    const toggles = await screen.findAllByRole("button", { name: /^Collapse / });
+    expect(toggles.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Collapse alpha",
+      "Collapse zeta",
+      "Collapse lowRank",
+    ]);
   });
 
   it("shows the empty state when no symbol has callers and the index is not degraded (FR-033)", async () => {
@@ -134,9 +139,8 @@ describe("BlastRadiusPanel", () => {
     });
     renderPanel();
 
-    const empty = await screen.findByTestId("blast-empty");
-    expect(empty).toHaveTextContent("2 changed symbol(s), no downstream callers found.");
-    expect(screen.queryByTestId("blast-summary")).toBeNull();
+    expect(await screen.findByText("2 changed symbol(s), no downstream callers found.")).toBeInTheDocument();
+    expect(screen.queryByText(msg.stat.symbols)).toBeNull();
     expect(screen.queryByTestId("blast-tree")).toBeNull();
   });
 
@@ -152,7 +156,7 @@ describe("BlastRadiusPanel", () => {
     renderPanel();
 
     expect(await screen.findByText(msg.degraded.no_data)).toBeInTheDocument();
-    expect(screen.queryByTestId("blast-empty")).toBeNull();
+    expect(screen.queryByText(/no downstream callers found/)).toBeNull();
     expect(screen.getByRole("button", { name: msg.resync })).toBeInTheDocument();
   });
 
@@ -202,11 +206,11 @@ describe("BlastRadiusPanel", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(msg.error);
-    expect(screen.queryByTestId("blast-summary")).toBeNull();
+    expect(screen.queryByText(msg.stat.symbols)).toBeNull();
 
     await user.click(within(alert).getByRole("button", { name: msg.retry }));
 
-    expect(await screen.findByTestId("blast-summary")).toBeInTheDocument();
+    expect(await screen.findByText(msg.stat.symbols)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(calls.filter((c) => c.path === `/pulls/${PR_ID}/blast`)).toHaveLength(2);
   });
@@ -218,7 +222,7 @@ describe("BlastRadiusPanel", () => {
 
     // Tree is the default view.
     expect(await screen.findByTestId("blast-tree")).toBeInTheDocument();
-    expect(screen.queryByTestId("blast-graph")).toBeNull();
+    expect(screen.queryByRole("img", { name: msg.graph.ariaLabel })).toBeNull();
     const tree = screen.getByRole("button", { name: msg.view.tree });
     const graph = screen.getByRole("button", { name: msg.view.graph });
     expect(tree).toHaveAttribute("aria-pressed", "true");
@@ -232,7 +236,7 @@ describe("BlastRadiusPanel", () => {
 
     await user.click(screen.getByRole("button", { name: msg.view.tree }));
     expect(await screen.findByTestId("blast-tree")).toBeInTheDocument();
-    expect(screen.queryByTestId("blast-graph")).toBeNull();
+    expect(screen.queryByRole("img", { name: msg.graph.ariaLabel })).toBeNull();
   });
 
   it("passes limits.max_callers_per_symbol to the tree's top-N hint (FR-040)", async () => {
@@ -243,13 +247,13 @@ describe("BlastRadiusPanel", () => {
       }),
     });
     renderPanel();
-    expect(await screen.findByTestId("blast-top-hint")).toHaveTextContent("Top 13 callers shown");
+    expect(await screen.findByText("Top 13 callers shown")).toBeInTheDocument();
   });
 
   it("renders nothing without a PR id", () => {
     installApi({ blast: makeBlast() });
     renderPanel({ prId: null });
-    expect(screen.queryByTestId("blast-panel")).toBeNull();
+    expect(screen.queryByRole("region", { name: msg.title })).toBeNull();
   });
 });
 
