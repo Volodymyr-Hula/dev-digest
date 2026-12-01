@@ -38,6 +38,7 @@ import type { IntentResolver } from '../modules/intent/types.js';
 import { IntentRepository } from '../modules/intent/repository.js';
 import { IntentService } from '../modules/intent/service.js';
 import { SmartDiffService } from '../modules/smart-diff/service.js';
+import { BlastRadiusService } from '../modules/blast-radius/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -92,6 +93,7 @@ export class Container {
   private _fetcher?: RemoteFetcher;
   private _intent?: IntentService;
   private _smartDiff?: SmartDiffService;
+  private _blastRadius?: BlastRadiusService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -166,6 +168,16 @@ export class Container {
   get smartDiffService(): SmartDiffService {
     this._smartDiff ??= new SmartDiffService({ repo: this.reviewRepo });
     return this._smartDiff;
+  }
+
+  /** The blast-radius service: lazy, cached, narrow deps (GitHub resolved at use time, no LLM). */
+  get blastRadiusService(): BlastRadiusService {
+    this._blastRadius ??= new BlastRadiusService({
+      reads: this.reviewRepo,
+      repoIntel: this.repoIntel,
+      github: () => this.github(),
+    });
+    return this._blastRadius;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

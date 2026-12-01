@@ -1,0 +1,1 @@
+export { DegradedBadge } from "./DegradedBadge";
