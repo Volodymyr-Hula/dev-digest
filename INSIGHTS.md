@@ -4,6 +4,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Works
 <!-- approaches and solutions that proved effective here -->
+- **Run feature implementers in parallel in ONE working tree with an explicit per-agent file scope lock, not in worktrees** — a new worktree branches from `origin/main` (`worktree.baseRef: fresh`), so untracked/uncommitted branch work (here the whole `mcp/` package) is absent there, and committing to share it needs user approval. Contract first (it gates client + MCP), then disjoint streams; tell each agent that typecheck errors outside its files belong to a sibling (re-run once, then report). Blast Radius ran 5 parallel streams this way with zero file conflicts. Evidence: this session's T-001…T-020 waves; `git status` showed `?? mcp/`. (2026-12-01)
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
@@ -25,6 +26,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 - **Don't guard subagents with PreToolUse hooks by default; scope them by instructions and add a hook only for a misbehaviour actually seen** — in the intent-layer run (2026-11-27) the agent guard hooks (`agent-readonly-bash.sh` allowlist, `agent-write-scope.sh`, `agent-spec-write.sh`) blocked no harmful action but cost many turns: writes into a worktree under `.claude/worktrees/` were refused, `grep`/`cd`/`git -C`/`sed` were blocked, `pnpm db:generate` and a `PATH=… ./scripts/e2e.sh` prefix were refused, and doc-writer could not touch stale `TESTING.md`/`specs/`. They were removed. If a hook is ever needed again, mind the platform facts: a subagent inherits the session's auto / `acceptEdits` / `bypassPermissions` mode (its `permissionMode` is ignored), a `disallowedTools` Bash specifier removes the whole tool, `permissions.deny` `Edit(...)` rules are global, and Bash-written files bypass Edit rules. Evidence: this session's blocked calls; https://code.claude.com/docs/en/sub-agents "Permission modes", "Frontmatter fields". (2026-11-27)
 - **From the repo root, run reviewer-core tests as `npm --prefix reviewer-core test -- <path>`, never `npm --prefix reviewer-core exec vitest run`** — `npm exec` keeps the caller's cwd, so vitest ran from the root and reported `Test Files 2 failed (2)` / `no tests`, yet exited 0; the `test` script runs inside the prefix dir (14 passed). `pnpm -C <pkg> exec vitest run` does change cwd and works. Evidence: both commands run on 2026-11-27. (2026-11-27)
 - **Save Playwright-MCP screenshots under `.playwright-mcp/` in the repo and delete the folder after** — the plugin refuses paths outside the repo root (`File access denied: … is outside allowed roots`), so the session scratchpad can't be used, and `.playwright-mcp/` is not in `.gitignore`. Evidence: `.gitignore:21-22` ignores `playwright-report/` and `test-results/` but not `.playwright-mcp/`; `browser_take_screenshot` error; `git check-ignore .playwright-mcp` → not ignored. (2026-11-20)
+- **Brief `planner` / `plan-verifier` with the verified facts and a "write the file/report first, then refine" instruction** — both stopped at their turn limit (20 / 25) while still exploring and delivered nothing; a SendMessage "stop exploring, write now, mark unchecked items NOT_CHECKED" recovered them. For a 45-FR spec, split verification by package or pre-verify the cheap items (greps, typechecks) yourself. Evidence: task notifications "stopped at its 20-turn limit" (planner) and "25-turn limit" (plan-verifier), 2026-12-01. (2026-12-01)
+- **Run `./scripts/e2e.sh` with `E2E_PG_PORT=<free port>` when 5433 is taken** — another project's Postgres container held 5433, so the script died with `docker: … Bind for 127.0.0.1:5433 failed: port is already allocated` (exit 125); `E2E_PG_PORT=55433` worked. Evidence: `scripts/e2e.sh:8,27`. (2026-12-01)
 
 ## Recurring Errors & Fixes
 <!-- exact error text → cause → fix -->
@@ -53,6 +56,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 - 2026-11-20 — split insights into root (cross-module) + per-module → moved pnpm, `.env`, Postgres-port and `WEB_PORT` entries here from `server/` and `client/`.
 - 2026-11-20 — dev boot failed on pnpm 12 → pnpm-10-only rule.
 - 2026-11-19 — moved dev ports to Postgres 55432 / API 13001 / web 13000 → stale-container recreate fix, `.env` not refreshed by `dev.sh`, `WEB_PORT` not read by Next.
+- 2026-12-01 — Blast Radius (5 parallel subagent streams, server+client+mcp+e2e) → single-tree parallel streams, agent turn-limit briefing, e2e Postgres port override.
 
 ## Open Questions
 <!-- unverified hypotheses and unresolved items; move out once answered -->

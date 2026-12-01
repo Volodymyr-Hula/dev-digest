@@ -17,6 +17,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
+- **Use `!` on indexed values in client tests (`items[0]!`)** — `tsconfig` has `noUncheckedIndexedAccess`, so vitest passes but `pnpm typecheck` fails with `TS2532: Object is possibly 'undefined'`. Evidence: `BlastGraph/helpers.test.ts(33,12)` first typecheck run. (2026-12-01)
+- **Query a `SectionLabel` block by its section `aria-label` (`getByRole('region', { name })`), not by heading** — `SectionLabel` renders no heading element and CSS-uppercases the text (`src/vendor/ui/primitives/SectionLabel.tsx:22`), so `getByRole('heading')` finds nothing. Evidence: `BlastRadiusPanel.test.tsx` first run `Unable to find role="heading" with name 'Blast radius'`. (2026-12-01)
 
 ## Recurring Errors & Fixes
 <!-- exact error text → cause → fix -->
@@ -37,6 +39,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 - 2026-11-20 — FindingCard border style rerender warning → per-side longhand rule.
 - 2026-11-20 — split severity counter row from filter buttons, Dismiss→Reject label → `file:line` evidence on the duplicate agent-name entry.
 - 2026-11-20 — severity counters + filter on PR page, timeline, PR list → duplicate agent-name test query.
+- 2026-12-01 — Blast radius panel (tree, SVG graph, degraded badge + resync watch, prior PRs) → noUncheckedIndexedAccess in tests, SectionLabel query.
 
 ## Open Questions
 <!-- unverified hypotheses and unresolved items; move out once answered -->
