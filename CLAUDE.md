@@ -17,6 +17,7 @@ Each module has its own `CLAUDE.md`, plus `docs/`, `specs/` and `INSIGHTS.md`. R
 | `client/` | `@devdigest/web` — Next.js studio |
 | `reviewer-core/` | `@devdigest/reviewer-core` — review engine |
 | `e2e/` | `@devdigest/e2e` — deterministic browser e2e |
+| `mcp/` | `@devdigest/mcp` — local stdio MCP server, a thin client of the API |
 | `scripts/` | `dev.sh` (whole dev stack), `e2e.sh` (isolated e2e stack) |
 | `docs/agent-prompts/` | canonical reviewer-agent system prompts |
 | `.claude/skills/` | project skills (Fastify, Drizzle, Next, React, zod, …) |
@@ -29,7 +30,7 @@ Node ≥ 22 · TypeScript 5.9 (`strict`, ESM, `moduleResolution: Bundler`) · zo
 
 ## Commands
 
-Four independent packages, no workspace: install, run and test inside each package directory. Package manager follows the lockfile: **pnpm 10** in `server/` and `client/`, **npm** in `reviewer-core/` and `e2e/`.
+Five independent packages, no workspace: install, run and test inside each package directory. Package manager follows the lockfile: **pnpm 10** in `server/` and `client/`, **npm** in `reviewer-core/`, `e2e/` and `mcp/`.
 
 | Where | Run | Test | Typecheck |
 |-------|-----|------|-----------|
@@ -38,6 +39,7 @@ Four independent packages, no workspace: install, run and test inside each packa
 | `client/` | `pnpm dev` | `pnpm test` | `pnpm typecheck` |
 | `reviewer-core/` | — (library) | `npm test` | `npm run typecheck` |
 | `e2e/` | — | via `./scripts/e2e.sh` | `npm run typecheck` |
+| `mcp/` | `npm start` · `npm run inspect` | `npm test` | `npm run typecheck` |
 
 No linter or formatter is configured; `typecheck` is the static gate before a commit.
 
