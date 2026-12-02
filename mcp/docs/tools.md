@@ -45,7 +45,7 @@ The `devdigest` server exposes five tools over stdio. It calls only the local De
 
 - **When:** after `run_agent_on_pr`, or when the user asks what DevDigest found on a PR.
 - **Input:** `repo`, `pr_number`, optional `run_id`.
-- **Output:** `reviews[]` of `{ run_id, agent_name, verdict, summary, score, findings[] }`; each finding is `{ severity, title, file, lines, rationale }` with `lines` as `N` or `N-M`. Dismissed findings are dropped, order is CRITICAL, WARNING, SUGGESTION, and `rationale` is cut at 600 characters (`…` appended). Without `run_id`: the newest `review`-kind review per agent (an agent-less review is its own bucket).
+- **Output:** `reviews[]` of `{ run_id, agent_name, verdict, summary, score, findings[] }` (`run_id`, `agent_name`, `summary` are omitted when absent; `verdict` and `score` are `null`); each finding is `{ severity, title, file, lines, rationale }` with `lines` as `N` or `N-M`. Dismissed findings are dropped, order is CRITICAL, WARNING, SUGGESTION, and `rationale` is cut at 600 characters (`…` appended). Without `run_id`: the newest `review`-kind review per agent (an agent-less review is its own bucket).
 - **Errors and next step:** no review yet, call `run_agent_on_pr`; unknown `run_id`: no such run on this PR; run failed or cancelled: the failure text; run done but review not stored yet, or still running: retry shortly.
 - **Annotations:** read-only, `openWorldHint: false`.
 
@@ -53,7 +53,7 @@ The `devdigest` server exposes five tools over stdio. It calls only the local De
 
 - **When:** the user needs the repo's house rules as extracted by DevDigest.
 - **Input:** `repo`, `status` (`accepted` default, `pending`, `rejected`, `all`).
-- **Output:** `conventions[]` of `{ rule, evidence_path, evidence_lines }` with `evidence_lines` as `start-end` or `null`. An empty list adds a hint to run a conventions scan in the DevDigest UI.
+- **Output:** `conventions[]` of `{ rule, evidence_path, evidence_lines }` with `evidence_lines` as `start-end`, omitted when the API has none. An empty list adds a hint to run a conventions scan in the DevDigest UI.
 - **Annotations:** read-only, `openWorldHint: false`.
 
 ### `get_blast_radius`
@@ -147,7 +147,7 @@ npx -y @modelcontextprotocol/inspector --cli npx tsx src/index.ts --method tools
 npx -y @modelcontextprotocol/inspector --cli npx tsx src/index.ts --method tools/call --tool-name list_agents
 ```
 
-`--strict` reports nullable output fields as `type` arrays (portability warnings); they are harmless and the exit code stays 0 unless an error-severity issue is found.
+`--strict` reports `z.string().nullable()` output fields as `type` arrays (portability warnings), so nullable strings are modelled as `.optional()` (key omitted). The exit code stays 0 unless an error-severity issue is found.
 
 ## Register in Claude Code
 

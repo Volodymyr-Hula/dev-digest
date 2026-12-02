@@ -55,10 +55,10 @@ export function latestPerAgent(reviews: ApiReview[]): ApiReview[] {
 
 function reviewOut(r: ApiReview) {
   return {
-    run_id: r.run_id,
-    agent_name: r.agent_name ?? null,
+    run_id: r.run_id ?? undefined,
+    agent_name: r.agent_name ?? undefined,
     verdict: r.verdict,
-    summary: r.summary,
+    summary: r.summary ?? undefined,
     score: r.score,
     findings: summarizeFindings(r.findings),
   };
@@ -264,7 +264,7 @@ export function registerTools(server: McpServer, api: DevDigestApi, opts: ToolOp
           .map((c) => ({
             rule: c.rule,
             evidence_path: c.evidence_path,
-            evidence_lines: c.evidence_lines ? `${c.evidence_lines.start}-${c.evidence_lines.end}` : null,
+            evidence_lines: c.evidence_lines ? `${c.evidence_lines.start}-${c.evidence_lines.end}` : undefined,
           }));
         return toolOk(
           { conventions },

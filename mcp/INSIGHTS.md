@@ -15,7 +15,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
-- **Run the MCP Inspector CLI as `--cli npx tsx src/index.ts` from `mcp/`; `--strict` warnings about nullable fields are harmless** — nullable zod output fields are emitted as `type` arrays, which `--strict` reports as `type-union` portability warnings; it exits non-zero only on error-severity issues. Evidence: run output "Schema portability: 0 errors, 4 warnings across 2 tools."; Inspector 2.13.0 `clients/cli/build/index.js` (`type-union`, `warning`; `--strict` exits 6 on errors). (2026-12-01)
+- **Model nullable string output fields as `.optional()`, not `.nullable()`** — `z.string().nullable()` is emitted as `type: ["string","null"]`, which Inspector `--strict` reports as a `type-union` portability warning (single-`type` clients such as Gemini may reject it); `.optional()` omits the key instead. Nullable enums/ints (`verdict`, `score`) are not flagged. Run the CLI as `--cli npx tsx src/index.ts` from `mcp/`; `--strict` exits non-zero only on error-severity issues. Evidence: `src/tool-schemas.ts` `getFindingsOutput`/`getConventionsOutput`; before the change "4 warnings across 2 tools". (2026-12-02)
 - **Return `structuredContent` on every non-error result of a tool with an `outputSchema` (SDK 1.32.2)** — `registerTool` throws `Output validation error: … has an output schema but no structured content was provided` otherwise; `isError` results skip output validation. Evidence: `node_modules/@modelcontextprotocol/sdk/dist/esm/server/mcp.js:247-255`. (2026-12-01)
 - **After changing a tool, reconnect the `devdigest` server in Claude Code (`/mcp`) before testing it there; verify the new code with the Inspector CLI meanwhile** — the session keeps the stdio process it started, so `mcp__devdigest__get_blast_radius` still returned the old stub text. `DEVDIGEST_API_URL=http://127.0.0.1:13001 npx -y @modelcontextprotocol/inspector --cli npx tsx src/index.ts --method tools/call --tool-name get_blast_radius --tool-arg repo=acme/payments-api --tool-arg pr_number=482` ran the new handler. (2026-12-01)
 
@@ -28,6 +28,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 - 2026-12-01 — tests (83, in-memory MCP client + fake fetch) → no-op sleep starves client cancel.
 - 2026-12-01 — `get_blast_radius` wired to `GET /pulls/:id/blast` → open-string pass-through enums, stale session MCP process.
+- 2026-12-02 — nullable string tool outputs → `.optional()` → 1 Tool & Library Note.
 
 ## Open Questions
 <!-- unverified hypotheses and unresolved items; move out once answered -->

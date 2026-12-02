@@ -280,7 +280,7 @@ describe('run_agent_on_pr', () => {
 
 describe('get_findings (FR-020 to FR-023)', () => {
   const args = { repo: REPO, pr_number: 3 };
-  type Out = { reviews: { run_id: string | null; agent_name: string | null; findings: Record<string, string>[] }[] };
+  type Out = { reviews: { run_id?: string; agent_name?: string; findings: Record<string, string>[] }[] };
 
   it('returns the latest review per agent plus the null-agent bucket, no summary reviews, no dismissed findings', async () => {
     const { client } = await setup();
@@ -290,7 +290,7 @@ describe('get_findings (FR-020 to FR-023)', () => {
 
     expect(reviews).toHaveLength(2);
     const sec = reviews.find((x) => x.agent_name === 'Security Reviewer')!;
-    const bucket = reviews.find((x) => x.agent_name === null)!;
+    const bucket = reviews.find((x) => x.agent_name === undefined)!;
     expect(sec.run_id).toBe('run-sec-2'); // newer of the two Security reviews
     expect(bucket.findings.map((f) => f.title)).toEqual(['Seeded warning']);
 
@@ -359,15 +359,15 @@ describe('get_findings (FR-020 to FR-023)', () => {
 });
 
 describe('get_conventions (FR-024, FR-025)', () => {
-  type Out = { conventions: { rule: string; evidence_path: string; evidence_lines: string | null }[] };
+  type Out = { conventions: { rule: string; evidence_path: string; evidence_lines?: string }[] };
 
-  it('defaults to accepted conventions, with evidence_lines as "start-end" or null', async () => {
+  it('defaults to accepted conventions, with evidence_lines as "start-end" or omitted', async () => {
     const { client } = await setup();
     const r = await callTool(client, 'get_conventions', { repo: REPO });
     expect(r.isError).toBeFalsy();
     expect((r.structuredContent as Out).conventions).toEqual([
       { rule: 'Use zod at boundaries', evidence_path: 'src/api.ts', evidence_lines: '3-9' },
-      { rule: 'No default exports', evidence_path: 'src/index.ts', evidence_lines: null },
+      { rule: 'No default exports', evidence_path: 'src/index.ts' },
     ]);
     z.object(schemas.getConventionsOutput).parse(r.structuredContent);
   });

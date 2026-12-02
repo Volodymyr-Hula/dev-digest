@@ -49,10 +49,10 @@ export const getFindingsInput = {
 export const getFindingsOutput = {
   reviews: z.array(
     z.object({
-      run_id: z.string().nullable(),
-      agent_name: z.string().nullable(),
+      run_id: z.string().optional(),
+      agent_name: z.string().optional(),
       verdict: Verdict.nullable(),
-      summary: z.string().nullable(),
+      summary: z.string().optional(),
       score: z.number().int().nullable(),
       findings: z.array(
         z.object({
@@ -76,7 +76,7 @@ export const getConventionsInput = {
 };
 export const getConventionsOutput = {
   conventions: z.array(
-    z.object({ rule: z.string(), evidence_path: z.string(), evidence_lines: z.string().nullable() }),
+    z.object({ rule: z.string(), evidence_path: z.string(), evidence_lines: z.string().optional() }),
   ),
 };
 
