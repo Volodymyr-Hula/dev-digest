@@ -1,0 +1,99 @@
+{
+  "name": "Blast radius: Overview tab shows the changed symbol's callers, endpoint and cron chips, toggles Tree/Graph, and renders the Prior PRs section",
+  "description": "Open PR #482 (Overview is the default tab) and confirm the Blast radius block served from the seeded repo-intel index (no live indexer): the summary counts, the symbol rateLimit with its two caller links, the endpoint chips and the cron chip. Collapse and expand the symbol, switch to Graph and back to Tree. The Prior PRs section title is asserted only: e2e has no GitHub token or mock, so its body settles into a degraded state that is not asserted. No resync click (the seeded repo has clonePath null). Read-only; no model call. Assumes a freshly seeded DB (see seed-fixtures.md).",
+  "steps": [
+    { "cmd": ["open", "{BASE}/"], "label": "load the app root" },
+    { "cmd": ["wait", "--url", "/pulls"], "label": "land on the PR list" },
+    { "cmd": ["wait", "--text", "Add rate limiting to public API endpoints"], "label": "seeded PR title row is visible" },
+    { "cmd": ["find", "text", "Add rate limiting to public API endpoints", "click"], "label": "open the PR row" },
+    { "cmd": ["wait", "--url", "/pulls/482"], "label": "navigate to the PR detail route" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "PR detail, blast radius and prior PRs data settle" },
+    { "cmd": ["wait", "--text", "BLAST RADIUS"], "label": "the Blast radius block title renders (CSS-uppercased section label)" },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"blast-panel\"]", "aria-label"],
+      "label": "the block is labelled 'Blast radius'",
+      "assert": { "stdoutIncludes": "Blast radius" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"blast-summary\"]"],
+      "label": "the summary row reads 2 symbols, 2 callers, 2 endpoints, 1 cron/jobs",
+      "assert": { "stdoutInOrder": ["2", "symbols", "2", "callers", "2", "endpoints", "1", "cron/jobs"] }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"]"],
+      "label": "the changed symbol rateLimit lists its 2 callers as file:line",
+      "assert": { "stdoutInOrder": ["rateLimit", "2 callers", "src/api/public/webhooks.ts:24", "src/jobs/reset-buckets.ts:12"] }
+    },
+    {
+      "cmd": ["get", "count", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"] [data-testid=\"blast-caller\"] a"],
+      "label": "both callers are rendered as links (the same-file reference is excluded)",
+      "assert": { "stdoutIncludes": "2" }
+    },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"] [data-testid=\"blast-caller\"] a", "href"],
+      "label": "the first caller link points at the PR head SHA on GitHub",
+      "assert": { "stdoutIncludes": "/acme/payments-api/blob/a1b2c3d4e5f6/src/api/public/webhooks.ts#L24" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"blast-endpoints\"]"],
+      "label": "endpoint chips show POST /webhooks/stripe",
+      "assert": { "stdoutIncludes": "POST /webhooks/stripe" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"]"],
+      "label": "the symbol also carries the transitive endpoint GET /public/status",
+      "assert": { "stdoutIncludes": "GET /public/status" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"blast-crons\"]"],
+      "label": "the cron chip 0 * * * * renders separately from the endpoints",
+      "assert": { "stdoutIncludes": "0 * * * *" }
+    },
+    { "cmd": ["scrollintoview", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"] > button"], "label": "scroll the rateLimit node header into view (the PR page scrolls inside an inner container, so an off-screen click is silently lost)" },
+    { "cmd": ["find", "role", "button", "click", "--name", "Collapse rateLimit"], "label": "collapse the rateLimit symbol" },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"] > button", "aria-expanded"],
+      "label": "the symbol header reports aria-expanded=false",
+      "assert": { "stdoutIncludes": "false" }
+    },
+    {
+      "cmd": ["get", "count", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"] [data-testid=\"blast-caller\"]"],
+      "label": "the callers are hidden while collapsed",
+      "assert": { "stdoutIncludes": "0" }
+    },
+    { "cmd": ["find", "role", "button", "click", "--name", "Expand rateLimit"], "label": "expand the rateLimit symbol again" },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"blast-node\"][data-symbol=\"rateLimit\"] > button", "aria-expanded"],
+      "label": "the symbol header reports aria-expanded=true",
+      "assert": { "stdoutIncludes": "true" }
+    },
+    { "cmd": ["wait", "--text", "src/jobs/reset-buckets.ts:12"], "label": "the callers are visible again after expanding" },
+    { "cmd": ["scrollintoview", "[role=\"group\"][aria-label=\"Blast radius view\"]"], "label": "scroll the Tree/Graph toggle into view" },
+    { "cmd": ["find", "role", "button", "click", "--name", "graph", "--exact"], "label": "switch the view to Graph" },
+    { "cmd": ["wait", "[data-testid=\"blast-graph\"]"], "label": "the graph container renders" },
+    {
+      "cmd": ["get", "count", "svg[aria-label=\"Blast radius graph\"]"],
+      "label": "the graph SVG with aria-label 'Blast radius graph' renders",
+      "assert": { "stdoutIncludes": "1" }
+    },
+    {
+      "cmd": ["get", "count", "[data-testid=\"blast-tree\"]"],
+      "label": "the tree is not rendered while Graph is active",
+      "assert": { "stdoutIncludes": "0" }
+    },
+    { "cmd": ["find", "role", "button", "click", "--name", "tree", "--exact"], "label": "switch the view back to Tree" },
+    { "cmd": ["wait", "[data-testid=\"blast-tree\"]"], "label": "the tree renders again" },
+    {
+      "cmd": ["get", "count", "[data-testid=\"blast-graph\"]"],
+      "label": "the graph is not rendered while Tree is active",
+      "assert": { "stdoutIncludes": "0" }
+    },
+    { "cmd": ["scrollintoview", "[data-testid=\"prior-prs\"]"], "label": "scroll the Prior PRs section into view" },
+    { "cmd": ["wait", "--text", "PRIOR PRS TOUCHING THESE FILES"], "label": "the Prior PRs section title renders (CSS-uppercased section label); its body is not asserted" },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"prior-prs\"]", "aria-label"],
+      "label": "the section is labelled 'Prior PRs touching these files'",
+      "assert": { "stdoutIncludes": "Prior PRs touching these files" }
+    }
+  ]
+}

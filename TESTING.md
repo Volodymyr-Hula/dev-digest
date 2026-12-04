@@ -1,6 +1,6 @@
 # Testing & CI strategy
 
-DevDigest is four independent packages (no workspace), so testing is organised
+DevDigest is five independent packages (no workspace), so testing is organised
 as **one suite per package**, each with its own CI workflow, runner, and path
 filter. A package's suite runs only when that package (or a package it depends
 on at type-check time) changes.
@@ -30,6 +30,7 @@ If a test wouldn't catch a class of regression we care about, we don't write it.
 | server-unit | `server/` | unit (hermetic) | vitest | `server-unit.yml` | no |
 | server-integration | `server/` | integration (real Postgres) | vitest | `server-integration.yml` | **yes** |
 | reviewer-core | `reviewer-core/` | unit (engine) | vitest | `reviewer-core.yml` | no |
+| mcp | `mcp/` | unit + in-memory MCP client (fake API) | vitest | `mcp.yml` | no |
 | e2e web | `e2e/` | browser e2e (deterministic) | agent-browser + `run.ts` | `e2e-web.yml` | yes (stack) |
 
 ## What each suite covers
@@ -52,6 +53,10 @@ Docker is unavailable.
 **reviewer-core** — the pure engine: `toReviewPayload` selection, prompt
 construction, and a `reviewPullRequest` with a stubbed model → grounded findings.
 No DB / GitHub / FS.
+
+**mcp** — the stdio MCP server's tools over an in-memory MCP client with a fake
+`fetch` (no API, no LLM): tool list and annotations, PR/agent resolution, run
+polling, error hints, and the list_agents → run_agent_on_pr → get_findings scenario.
 
 **e2e web** — deterministic agent-browser flows over the main journeys against a
 real seeded stack, no model key. Flow map: [`e2e/specs/coverage.md`](e2e/specs/coverage.md).

@@ -6,6 +6,8 @@ import {
   BlastRadius,
   Risks,
   PrHistory,
+  PrBrief,
+  PriorPrsResponse,
   SmartDiff,
   Conformance,
   Onboarding,
@@ -171,6 +173,118 @@ describe('AI contracts parse fixtures', () => {
     expect(trace.tool_calls).toHaveLength(1);
     // Traces persisted before skills existed have no skills_used → defaults to [].
     expect(trace.skills_used).toEqual([]);
+  });
+});
+
+describe('BlastRadius additive fields + PriorPrsResponse (blast-radius FR-001, FR-003)', () => {
+  // Shape persisted before the additive fields existed: must keep parsing so stored PrBriefs stay valid.
+  const legacyBlast = {
+    changed_symbols: [{ name: 'rateLimit', file: 'a.ts', kind: 'function' }],
+    downstream: [
+      {
+        symbol: 'rateLimit',
+        callers: [{ name: 'publicRouter', file: 'b.ts', line: 23 }],
+        endpoints_affected: ['GET /x'],
+        crons_affected: ['c'],
+      },
+    ],
+    summary: 's',
+  };
+
+  const extendedBlast = {
+    ...legacyBlast,
+    downstream: [
+      {
+        symbol: 'rateLimit',
+        file: 'a.ts',
+        kind: 'function',
+        rank: 0.42,
+        callers_truncated: true,
+        callers: [{ name: 'rateLimit', file: 'b.ts', line: 23, rank: 0.31 }],
+        endpoints_affected: ['GET /x'],
+        crons_affected: ['job:nightly'],
+      },
+    ],
+    summary: '1 symbol · 1 caller · 1 endpoint · 1 cron',
+    counts: { symbols: 1, callers: 1, endpoints: 1, crons: 1 },
+    limits: { max_callers_per_symbol: 20, bfs_depth: 2 },
+    degraded: true,
+    reason: 'index_partial',
+  };
+
+  const history = [
+    { pr_number: 401, title: 't', merged_at: '2026-03-18', author: 'a', files_overlap: ['a.ts'], notes: '' },
+  ];
+
+  it('still parses a legacy BlastRadius and adds no new keys to it', () => {
+    const parsed = BlastRadius.parse(legacyBlast);
+    expect(parsed).toEqual(legacyBlast);
+    expect(parsed.counts).toBeUndefined();
+    expect(parsed.degraded).toBeUndefined();
+    expect(parsed.reason).toBeUndefined();
+  });
+
+  it('parses an extended BlastRadius and keeps every additive field', () => {
+    const parsed = BlastRadius.parse(extendedBlast);
+    expect(parsed.counts).toEqual({ symbols: 1, callers: 1, endpoints: 1, crons: 1 });
+    expect(parsed.limits).toEqual({ max_callers_per_symbol: 20, bfs_depth: 2 });
+    expect(parsed.degraded).toBe(true);
+    expect(parsed.reason).toBe('index_partial');
+    const d = parsed.downstream[0]!;
+    expect(d).toMatchObject({ file: 'a.ts', kind: 'function', rank: 0.42, callers_truncated: true });
+    expect(d.callers[0]!.rank).toBe(0.31);
+  });
+
+  it('accepts every documented degraded reason and rejects an unknown one', () => {
+    for (const reason of ['flag_off', 'index_failed', 'index_partial', 'repo_too_large', 'no_data']) {
+      expect(BlastRadius.safeParse({ ...legacyBlast, degraded: true, reason }).success).toBe(true);
+    }
+    expect(BlastRadius.safeParse({ ...legacyBlast, degraded: true, reason: 'no_github_token' }).success).toBe(false);
+    expect(BlastRadius.safeParse({ ...extendedBlast, reason: 'because' }).success).toBe(false);
+  });
+
+  it('rejects malformed additive fields (non-integer counts, non-boolean degraded)', () => {
+    expect(
+      BlastRadius.safeParse({ ...extendedBlast, counts: { symbols: 1.5, callers: 1, endpoints: 1, crons: 1 } }).success,
+    ).toBe(false);
+    expect(BlastRadius.safeParse({ ...extendedBlast, limits: { max_callers_per_symbol: 20 } }).success).toBe(false);
+    expect(BlastRadius.safeParse({ ...extendedBlast, degraded: 'yes' }).success).toBe(false);
+  });
+
+  it('PrBrief with a legacy blast still parses; so does one with an extended blast', () => {
+    const brief = {
+      intent: { intent: 'x', in_scope: ['a'], out_of_scope: ['b'] },
+      risks: { risks: [] },
+      history: { history },
+    };
+    expect(PrBrief.safeParse({ ...brief, blast: legacyBlast }).success).toBe(true);
+    const extended = PrBrief.parse({ ...brief, blast: extendedBlast });
+    expect(extended.blast.reason).toBe('index_partial');
+  });
+
+  it('PriorPrsResponse parses with and without degraded/reason', () => {
+    const plain = PriorPrsResponse.parse({ history });
+    expect(plain.history).toHaveLength(1);
+    expect(plain.degraded).toBeUndefined();
+    expect(plain.reason).toBeUndefined();
+
+    const degraded = PriorPrsResponse.parse({ history: [], degraded: true, reason: 'rate_limited' });
+    expect(degraded).toMatchObject({ history: [], degraded: true, reason: 'rate_limited' });
+
+    for (const reason of ['no_github_token', 'github_failed', 'rate_limited']) {
+      expect(PriorPrsResponse.safeParse({ history: [], degraded: true, reason }).success).toBe(true);
+    }
+  });
+
+  it('PriorPrsResponse rejects an unknown reason (including blast-only reasons) and a missing history', () => {
+    expect(PriorPrsResponse.safeParse({ history: [], degraded: true, reason: 'timeout' }).success).toBe(false);
+    expect(PriorPrsResponse.safeParse({ history: [], degraded: true, reason: 'index_partial' }).success).toBe(false);
+    expect(PriorPrsResponse.safeParse({ degraded: true, reason: 'github_failed' }).success).toBe(false);
+  });
+
+  it('PrHistory is unchanged: it neither requires nor keeps degraded/reason', () => {
+    expect(PrHistory.safeParse({ history }).success).toBe(true);
+    expect(PrHistory.parse({ history, degraded: true, reason: 'github_failed' })).toEqual({ history });
   });
 });
 

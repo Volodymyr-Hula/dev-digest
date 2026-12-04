@@ -63,7 +63,7 @@ flowchart LR
 
 Rules the code follows:
 
-1. Components never call `fetch`; they use a hook from `src/lib/hooks/*` (barrel `hooks/index.ts` re-exports `core`, `agents`, `reviews`, `trace`, `repo-intel`, `skills`, `conventions`, `intent`).
+1. Components never call `fetch`; they use a hook from `src/lib/hooks/*` (barrel `hooks/index.ts` re-exports `core`, `agents`, `reviews`, `trace`, `repo-intel`, `skills`, `conventions`, `intent`, `smart-diff`, `blast-radius`).
 2. Hooks call `api.*` (`lib/api.ts:65`) which wraps `apiFetch`; failures are normalised to `ApiError` (see [api-client spec](../specs/api-client.md)).
 3. Pages consume `{data, isLoading, isError, error, refetch}` and map them to `Skeleton` / `ErrorState` / `EmptyState` from `@devdigest/ui` (details per route in the pages spec).
 4. Mutations write back through the cache, not through local state.
@@ -85,7 +85,9 @@ Rules the code follows:
 | `["pr-comments", prId]` | `usePrComments` reviews:91 | `useCreatePrComment` (113) |
 | `["run-trace", runId]` | `useRunTrace` trace:12, `retry: false` | nothing |
 | `["pr-intent", prId]` | `usePrIntent` intent:12 (`GET /pulls/:id/intent`, never calls the LLM; `enabled` only with a `prId`) | `useUpdatePrIntent` (intent:25, `PUT`) and `useDerivePrIntent` (intent:33, `POST …/derive`) both `invalidateQueries` on success |
-| `["repo-intel-state", repoId]`, `["context", repoId]` | `repo-intel.ts`, `core.ts:123` | hooks exist but **no component uses them** (see Open items) |
+| `["pull-blast", prId]` | `useBlastRadius` (`blast-radius.ts`; `GET /pulls/:id/blast`; `enabled` only with a `prId`); key helper `blastRadiusKey` | `useResyncWatch` invalidates it once the index state changes after a resync |
+| `["pull-prior-prs", prId]` | `usePriorPrs` (`blast-radius.ts`; `GET /pulls/:id/prior-prs`); key helper `priorPrsKey` | nothing in code |
+| `["repo-intel-state", repoId]`, `["context", repoId]` | `repo-intel.ts`, `core.ts:123` | `useRepoIntelStatus` and `useResyncRepoIntel` are used by the Blast radius panel (`["repo-intel-state", repoId]` is polled every 1.5 s while a resync is watched; `useResyncRepoIntel` invalidates it on success); the `context` hooks have no component (see Open items) |
 
 Keys are inline string tuples, not a central factory; keep a new key's first element unique and put `repoId`/`prId` second so prefix invalidation works.
 
@@ -108,12 +110,31 @@ Two complementary channels, both keyed on the server's `agent_runs` rows:
 
 Strings are in the `prIntent` messages namespace (`messages/en/prIntent.json`, registered in `src/test/intl.tsx` for tests). The `review_intent` entry of the client-local `FEATURE_MODELS` mirror (`src/lib/feature-models.ts`) is labelled "PR Intent (classifier)" with default `openrouter` / `deepseek/deepseek-v4-flash`, matching `FEATURE_MODELS` in `server/src/vendor/shared/contracts/platform.ts:53-58`; keep the two in sync.
 
+## Blast radius and prior PRs (Overview tab)
+
+`OverviewTab` (`repos/[repoId]/pulls/[number]/_components/OverviewTab/OverviewTab.tsx`) renders, in order, `IntentPanel`, `BlastRadiusPanel`, `PriorPrs` and the PR description. The page passes `prId`, `repoId`, `repoFullName` (`owner/repo`, `null` until the repo loads) and `headSha`; with a `null` repo or sha the caller rows render as plain text instead of GitHub links. Both panels read the API only (no LLM); server behaviour: [../../server/docs/architecture.md](../../server/docs/architecture.md#blast-radius).
+
+`BlastRadiusPanel` (`OverviewTab/_components/BlastRadiusPanel/BlastRadiusPanel.tsx`) reads `useBlastRadius`. States: loading skeleton (`blast-loading`), `ErrorState` with retry, an empty state when there are no callers **and** the response is not degraded, otherwise the data. Degraded responses are a 200, so the panel shows the data under a `DegradedBadge`. Counts come from `counts` or, when the server omitted them, are derived from the tree (`countsOf`, `helpers.ts`); symbols are ordered by rank desc then name (`sortDownstream`). Children in its `_components/`:
+
+- `BlastSummary` — the counts row: symbols, callers, endpoints, cron/jobs.
+- `BlastTree` (default view) — one collapsible node per changed symbol, open by default; callers as `file:line` links pinned to the PR head sha (`githubBlobUrl`, `src/lib/github-urls.ts`), endpoint chips, cron chips. The "Top N callers shown" hint appears only when `callers_truncated` is set, and N is `limits.max_callers_per_symbol` from the response, not a client constant.
+- `BlastGraph` — hand-rolled SVG, three columns: changed symbol, caller, endpoint/cron, joined by bezier edges, with a legend. Layout is the pure `layoutGraph` in `BlastGraph/helpers.ts` (fixed node sizes, deterministic). Edge attribution: when any caller of a symbol carries its own `endpoints` / `crons`, a caller to endpoint/cron edge is drawn only from the callers that carry that label; against an older response with no per-caller fields, every endpoint/cron of the symbol is attached to every caller. A symbol with no callers, or a label no caller carries, links straight from the symbol so nothing is orphaned. Symbols dedupe by file + name, callers by file + name, endpoints/crons by label. Caller nodes link to GitHub like the tree.
+- `DegradedBadge` — warning badge with the text for `reason` (`blast.degraded.<reason>`), plus a "Resync index" button only for `index_partial`, `index_failed` and `no_data` (`RESYNCABLE_REASONS`, `DegradedBadge/constants.ts`); `flag_off` and `repo_too_large` cannot be fixed from the UI. The button runs `useResyncRepoIntel` (`POST /repos/:id/resync`); a failed resync is toasted by the global `MutationCache.onError`.
+
+The Tree/Graph toggle is local state (`view`, default `tree`; views listed in `BLAST_VIEWS` in `BlastRadiusPanel/constants.ts`). A degraded response without a `reason` shows the `degraded.unknown` fallback text, with no resync button.
+
+**Resync watch.** `useResyncWatch` (`BlastRadiusPanel/useResyncWatch.ts`) starts after a successful resync: it snapshots `lastIndexedSha` and `updatedAt` of the index state, polls `useRepoIntelStatus(repoId, true)` every 1.5 s, and when either value differs it stops and invalidates `blastRadiusKey(prId)` so the panel refetches. It gives up after `RESYNC_WATCH_MAX_MS` (2 min) and leaves the badge as it was (with no clone, e.g. in e2e, the index never advances). The button shows "Resyncing…" while the mutation is pending or the watch runs.
+
+`PriorPrs` (`OverviewTab/_components/PriorPrs/PriorPrs.tsx`) reads `usePriorPrs`: per item `#N` (a GitHub link when `repoFullName` is known), title, author, merge date (`merged_at` cut to `YYYY-MM-DD`) and the overlapping files. Empty copy shows only when not degraded. A degraded response (`no_github_token`, `github_failed`, `rate_limited`) shows a note with the reason's text (`blast.priorPrs.degraded.<reason>`) and any history that still came back.
+
+Strings for both panels are in the `blast` messages namespace (`messages/en/blast.json`, registered in `src/test/intl.tsx` for tests). Its keys are `degraded.*` (one per blast reason), `priorPrs.*` (including `priorPrs.degraded.*`), `graph.*` (including `graph.legend.*`), `stat.*`, `view.*`.
+
 ## Internationalisation (next-intl)
 
 - Single locale `en`, **no locale routing** (`i18n/request.ts:14,27-30`); plugin registered in `next.config.mjs` (`createNextIntlPlugin("./src/i18n/request.ts")`).
 - Messages: one JSON per namespace in `messages/en/<ns>.json` (20 files). `loadMessages` reads the directory and merges to `{ <ns>: {...} }` (`request.ts:19-25`), so a feature adds a namespace without touching shared code.
 - Use `useTranslations("<ns>")` in client code (used across `app/` and `components/`); `getLocale/getMessages` only in the layout.
-- Adoption is **partial**: lists, agents list/editor tabs, settings, run status/trace use messages; `/`, `/onboarding`, `/agents/:id` page chrome, the PR detail page and its header/tabs, `OverviewTab`, `DiffTab`, `FindingsTab`, `ReviewRunAccordion` still contain literal English. Several namespaces (`blast`, `brief`, `ci`, `eval`, `memory`, …) are for screens not in this starter. `validation` holds the shared inline form-validation messages (pattern: [specs/pages.md → Forms](../specs/pages.md#forms--inline-validation)). New user-facing strings must go to messages (see [../CLAUDE.md](../CLAUDE.md) conventions).
+- Adoption is **partial**: lists, agents list/editor tabs, settings, run status/trace use messages; `/`, `/onboarding`, `/agents/:id` page chrome, the PR detail page and its header/tabs, `DiffTab`, `FindingsTab`, `ReviewRunAccordion` still contain literal English (`OverviewTab` itself keeps only the "Description" label literal; `IntentPanel`, `BlastRadiusPanel` and `PriorPrs` use the `prIntent` and `blast` namespaces). Several namespaces (`brief`, `ci`, `eval`, `memory`, …) are for screens not in this starter. `validation` holds the shared inline form-validation messages (pattern: [specs/pages.md → Forms](../specs/pages.md#forms--inline-validation)). New user-facing strings must go to messages (see [../CLAUDE.md](../CLAUDE.md) conventions).
 
 ## Design system (`@devdigest/ui`)
 
@@ -137,5 +158,5 @@ Not every folder follows this yet (e.g. `AddRepoView`, `AgentCard`'s delete butt
 
 ## Open items (code vs. intent)
 
-- Hooks with no consumer: `useRepoIntelStatus`, `useResyncRepoIntel` (`repo-intel.ts`), `useContextFiles`, `useReindexContext` (`core.ts:123,131`).
+- Hooks with no consumer: `useContextFiles`, `useReindexContext` (`core.ts:123,131`).
 - `Showcase.tsx:2` still mentions a `/showcase` route that does not exist.

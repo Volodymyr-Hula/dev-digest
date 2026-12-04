@@ -1,4 +1,8 @@
 {
+  "title": "Blast radius",
+  "loading": "Loading blast radius",
+  "error": "Couldn't load the blast radius.",
+  "retry": "Retry",
   "stat": {
     "symbols": "symbols",
     "callers": "callers",
@@ -7,12 +11,49 @@
   },
   "view": {
     "tree": "tree",
-    "graph": "graph"
+    "graph": "graph",
+    "label": "Blast radius view"
   },
-  "callerCount": "{count} callers",
+  "callerCount": "{count, plural, one {# caller} other {# callers}}",
   "noDownstream": "{count} changed symbol(s), no downstream callers found.",
+  "topHint": "Top {limit} callers shown",
+  "endpoints": "Endpoints",
+  "crons": "Crons",
+  "expand": "Expand {symbol}",
+  "collapse": "Collapse {symbol}",
+  "openOnGitHub": "Open {file} line {line} on GitHub",
+  "noCallers": "No callers",
+  "degraded": {
+    "unknown": "Blast radius data may be incomplete.",
+    "index_partial": "Index is partial: some callers may be missing",
+    "index_failed": "Index failed: showing a best-effort scan",
+    "no_data": "Repo not indexed yet: showing a best-effort scan",
+    "flag_off": "Repo intelligence is turned off (REPO_INTEL_ENABLED=false)",
+    "repo_too_large": "Repo is larger than the index limit: results are partial"
+  },
+  "resync": "Resync index",
+  "resyncing": "Resyncing…",
   "graph": {
     "empty": "No downstream callers to graph.",
-    "ariaLabel": "Blast radius graph"
+    "ariaLabel": "Blast radius graph",
+    "legend": {
+      "symbol": "Changed symbol",
+      "caller": "Caller",
+      "endpoint": "Endpoint",
+      "cron": "Cron"
+    }
+  },
+  "priorPrs": {
+    "title": "Prior PRs touching these files",
+    "loading": "Loading prior PRs",
+    "error": "Couldn't load prior PRs.",
+    "empty": "No earlier merged PRs touched these files.",
+    "mergedAt": "merged {date}",
+    "overlap": "Files: {files}",
+    "degraded": {
+      "no_github_token": "No GitHub token configured: prior PRs are unavailable",
+      "github_failed": "GitHub request failed: prior PRs are unavailable",
+      "rate_limited": "GitHub rate limit reached: try again later"
+    }
   }
 }

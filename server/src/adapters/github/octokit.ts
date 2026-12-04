@@ -11,6 +11,8 @@ import type {
   OpenPrPayload,
   CommitFilesPayload,
   IssueMeta,
+  PathPull,
+  PathPulls,
 } from '@devdigest/shared';
 import { withRetry, withTimeout } from '../../platform/resilience.js';
 
@@ -363,6 +365,69 @@ export class OctokitGitHubClient implements GitHubClient {
       // The issues endpoint also answers for PR numbers; only those carry `pull_request`.
       is_pull_request: !!res.data.pull_request,
     };
+  }
+
+  /**
+   * Raw transport: `commits?path=` per path, then `commits/{sha}/pulls` once per
+   * distinct sha (memoised within this call). No domain filtering. HTTP errors
+   * propagate with their `status` for the caller to classify.
+   */
+  async listPullsTouchingPaths(
+    repo: RepoRef,
+    paths: string[],
+    opts: { commitsPerPath: number },
+  ): Promise<PathPulls[]> {
+    const pullsBySha = new Map<string, Promise<PathPull[]>>();
+    const pullsForSha = (sha: string): Promise<PathPull[]> => {
+      let p = pullsBySha.get(sha);
+      if (!p) {
+        p = withRetry(() =>
+          withTimeout(
+            this.octokit.rest.repos
+              .listPullRequestsAssociatedWithCommit({
+                owner: repo.owner,
+                repo: repo.name,
+                commit_sha: sha,
+              })
+              .then((res) =>
+                res.data.map((pr) => ({
+                  number: pr.number,
+                  title: pr.title,
+                  author: pr.user?.login ?? 'unknown',
+                  merged_at: pr.merged_at,
+                })),
+              ),
+            TIMEOUT,
+          ),
+        );
+        pullsBySha.set(sha, p);
+      }
+      return p;
+    };
+
+    const out: PathPulls[] = [];
+    for (const path of paths) {
+      const commits = await withRetry(() =>
+        withTimeout(
+          this.octokit.rest.repos.listCommits({
+            owner: repo.owner,
+            repo: repo.name,
+            path,
+            per_page: opts.commitsPerPath,
+          }),
+          TIMEOUT,
+        ),
+      );
+      const shas = [...new Set(commits.data.map((c) => c.sha))];
+      // Sequential on purpose: concurrent commits/{sha}/pulls lookups trip GitHub's
+      // secondary rate limits (spec R-08). The per-call sha memo still dedupes across paths.
+      const pulls: PathPull[] = [];
+      for (const sha of shas) {
+        pulls.push(...(await pullsForSha(sha)));
+      }
+      out.push({ path, pulls });
+    }
+    return out;
   }
 
   async currentLogin(): Promise<string> {

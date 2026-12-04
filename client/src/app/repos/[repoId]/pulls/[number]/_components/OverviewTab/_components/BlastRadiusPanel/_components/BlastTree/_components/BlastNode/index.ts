@@ -1,0 +1,1 @@
+export { BlastNode } from "./BlastNode";

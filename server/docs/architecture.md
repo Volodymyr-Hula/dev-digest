@@ -75,6 +75,7 @@ Rules visible in code:
 - **Exception B — repository split**: `reviews/repository.ts` is a thin class composing per-aggregate query files in `reviews/repository/{review,run,pull}.repo.ts`.
 - **Exception C — executor**: `reviews/service.ts` keeps the public surface; background execution lives in `reviews/run-executor.ts` (`ReviewRunExecutor`).
 - **`modules/intent/`** follows the plain layering: `routes.ts` (`GET /pulls/:id/intent`, `POST /pulls/:id/intent/derive` rate-limited to 10/min, `PUT /pulls/:id/intent`) → `service.ts` (`IntentService`) → `repository.ts` (`IntentRepository`, the only Drizzle in the module: `pr_intent` plus the `kind='intent'` `agent_runs` rows). `helpers.ts` holds the pure parts (reference extraction, confidence, input hash, prompt rendering), `constants.ts` the caps. `IntentService` takes a narrow deps object, not the `Container`. The reviews module reaches it only through the `IntentResolver` port (`intent/types.ts`) via `container.intent`. `pr_intent` queries moved out of `reviews/repository`.
+- **`modules/blast-radius/`** is a routes → service module with no repository of its own: `BlastRadiusService` (`blast-radius/service.ts`) reads the PR, repo and PR files through the narrow `BlastReads` port (satisfied by `container.reviewRepo`, wired in `container.blastRadiusService`, `platform/container.ts`), the index through `RepoIntel`, and GitHub through a lazy `github()` factory. Details: [Blast radius](#blast-radius).
 - `reviews/service.ts:34` builds its own `ReviewRepository` instead of `container.reviewRepo`; both are stateless over the same `db`.
 - Registration is static (`modules/index.ts`) so the same path works under tsx, a bundler and vitest. Job-handler registration happens as a side effect of plugin load: `reposRoutes` calls `registerCloneJobHandler()` (`repos/routes.ts:24`), `repoIntelRoutes` calls `registerIndexJobHandlers()` (`repo-intel/routes.ts:30`, `repo-intel/service.ts:172`).
 
@@ -159,3 +160,82 @@ Order of enforcement per request: `onRequest` guard (`app.ts:92`) → helmet/cor
 `buildApp({ config, db, overrides })` is the whole seam (`app.ts:29-33`): hermetic tests pass mock adapters in `overrides` and call `app.inject()`; `*.it.test.ts` suites additionally pass a Postgres `db`. See [../../TESTING.md](../../TESTING.md).
 
 Integration tests share **one** Postgres container per run. `vitest.workspace.ts` defines two projects that extend `vitest.config.ts`: `unit` (everything except `*.it.test.ts`, never needs Docker) and `integration` (`test/**/*.it.test.ts`), whose `globalSetup` is `test/helpers/pg-global-setup.ts`. That setup starts a `pgvector/pgvector:pg16` container, runs the migrations into a template database (`devdigest_tpl`) and `provide`s `pgAdminUrl` / `pgTemplateDb` (typed in `vitest.d.ts`); without Docker it provides empty strings and suites skip via `dockerAvailable()`. `startPg()` in `test/helpers/pg.ts` clones the template per call with `CREATE DATABASE … TEMPLATE …` and drops the clone on `stop()`, so each file keeps its own database without its own container. Vitest runs a project's `globalSetup` only when the run selects a file of that project, so unit-only commands never reach Docker.
+
+## Blast radius
+
+What a PR can break downstream (changed symbols, their callers, the endpoints and crons those callers reach) plus the merged PRs that touched the same files. Behaviour of record: [../../specs/blast-radius.md](../../specs/blast-radius.md). Neither route calls an LLM. Paths below are relative to `server/src/`.
+
+### Routes
+
+`modules/blast-radius/routes.ts`, registered as `blastRadius` in `modules/index.ts`. Both take `:id` as a uuid (`IdParams`, `modules/_shared/schemas.ts`) and resolve the workspace with `getContext()`.
+
+| Route | Returns | Notes |
+|-------|---------|-------|
+| `GET /pulls/:id/blast` | `BlastRadius` (`vendor/shared/contracts/brief.ts`) | reads the persistent index, falls back to a ripgrep scan; degraded states are a **200** with `degraded` and `reason` |
+| `GET /pulls/:id/prior-prs` | `PriorPrsResponse` | GitHub being unavailable is a **200** with `degraded: true`, `history: []` and a `reason` |
+
+Errors: an unknown or foreign PR id is `NotFoundError` (404, `not_found`, message `Pull request not found`, `blast-radius/service.ts`); `prior-prs` also throws 404 `Repository not found` when the repo row is gone; a non-uuid `:id` is the usual 422. Both services run `safeParse` on their own output: a shape violation throws a plain `Error`, so it surfaces as a 500, never as a malformed 200.
+
+### `GET /pulls/:id/blast`
+
+```mermaid
+flowchart TD
+  R["route: getBlast(workspaceId, prId, req.log)"] --> P["load PR + PR file paths"]
+  P --> F["repoIntel.getBlastRadius(repoId, paths)"]
+  F --> M["toBlastRadius: group per changed symbol, rank, counts, summary"]
+  M --> V{"BlastRadius.safeParse"}
+  V -->|fail| E["plain Error, 500"]
+  V -->|ok| L["log blast: served from ..."]
+  L --> O["200 BlastRadius"]
+```
+
+`toBlastRadius` (`blast-radius/helpers.ts`) is pure. Per changed symbol (keyed by declaring file + name) it sorts callers by `rank` desc, then `file`, then `line`, and builds `endpoints_affected` / `crons_affected` as the sorted union of the facts of that symbol's caller files. Each caller also carries its own `endpoints` / `crons`, taken from `factsByFile[caller.file]` and omitted when empty. `rank` of a symbol is the highest caller rank (0 without callers); `callers_truncated` is `callers.length >= max_callers_per_symbol`. `downstream` is sorted by rank, caller count, symbol, file. `counts` are `symbols`, `callers`, and the distinct endpoints / crons over all symbols; `summary` is `"3 symbols · 5 callers · 2 endpoints · 1 cron"` built from the counts only (`buildSummary`). `limits` is `{ max_callers_per_symbol: 20, bfs_depth: 2 }` (`MAX_CALLERS_PER_SYMBOL`, `BFS_DEPTH` in `modules/repo-intel/constants.ts`).
+
+**Log line.** After a successful response the service logs through `req.log` at `info`, once per request:
+
+- message `blast: served from persistent index` when `BlastResult.source === 'persistent'`, else `blast: served from fallback`;
+- fields: `prId`, `repoId`, `source`, `indexStatus` (`full` / `partial` / `degraded` / `failed` / `none`), `reason` (or `null`), `symbols`, `callers`. Ids and counts only, never PR text.
+
+### Facade: `RepoIntel.getBlastRadius`
+
+`modules/repo-intel/service.ts` (`getBlastRadius`, `persistentBlast`) returns a flat `BlastResult` (`repo-intel/types.ts`) tagged with `source` and `indexStatus`. It reads `repo_index_state` only when `config.repoIntelEnabled` is on (`REPO_INTEL_ENABLED`, default on, `platform/config.ts`).
+
+| Condition | Source | `degraded` | `reason` |
+|-----------|--------|-----------|----------|
+| flag on, index `full` and at least one changed file | `persistent` | `false` | none |
+| flag on, index `partial` and at least one changed file | `persistent` | `true` | `index_partial` |
+| flag off | `fallback` | `true` | `flag_off` |
+| flag on, index `degraded` or `failed` | `fallback` | `true` | the index row's `degradedReason`, else `index_failed` |
+| flag on, no index row, or an index that is `full` / `partial` but with no changed files | `fallback` | `true` | `no_data` |
+
+`fallbackReason` (`repo-intel/helpers.ts`) is the pure rule behind the three fallback rows; the declared reasons are `flag_off`, `index_failed`, `index_partial`, `repo_too_large`, `no_data` (`DegradedReason` in `repo-intel/types.ts`). `repo_too_large` is never chosen by the facade itself: it only appears when the index row stores it as its `degradedReason`. `indexStatus` is the row's status, or `'none'` when the flag is off or there is no row.
+
+Rules shared by both paths (`repo-intel/helpers.ts`):
+
+- **Test files are not production blast.** `isTestFile` matches `TEST_FILE_PATTERNS` (`repo-intel/constants.ts`): `.test.` / `.spec.` files of ts/tsx/js/jsx/mjs/cjs, and any path segment named `test`, `tests`, `__tests__` or `e2e`. A test file contributes no changed symbols and is never a caller; on the persistent path it is also dropped as an importer-hop source. The filter runs **before** the per-symbol cap, so the cap counts production callers only.
+- **Declaring-file filter.** `excludeDeclaringFile` drops callers located in the file that declares the symbol they reach (`BlastCallerRow.viaFile`).
+- **Per-symbol cap.** `capCallersPerSymbol(callers, 20)` keeps the 20 highest-ranked callers per `(viaFile, viaSymbol)` group.
+
+Persistent path only: callers are the references whose `decl_file` resolved to a changed file (an ambiguous reference with a NULL `decl_file` is not asserted as a caller), ranked by `file_rank.rank`. Endpoints and crons come from `file_facts` of the caller files **widened by the importer hop**: `advanceImporterHop` walks `file_edges` (read through `RepoIntelRepository.getImporters`, a narrow `to_file IN (...)` query) for `BFS_DEPTH - 1` further hops (one hop with the current value 2), and `unionFactsByOrigin` gives each caller the union of the facts of itself and the files that import it. The result is `factsByFile`, keyed by caller file. The fallback path has no ranks (`rank: 0`), detects endpoints by re-reading the clone, and does not return `factsByFile`.
+
+### `GET /pulls/:id/prior-prs`
+
+```mermaid
+flowchart TD
+  A["getPriorPrs"] --> C{"cache hit for repoId:headSha, under 10 min"}
+  C -->|yes| H["return cached value"]
+  C -->|no| G["first 10 PR files, listPullsTouchingPaths"]
+  G -->|throws| D["degraded 200, not cached"]
+  G -->|ok| T["toPriorPrs: merged only, own PR out, newest first, max 10"]
+  T --> S["safeParse, store in cache"]
+```
+
+- **Caps** (`blast-radius/constants.ts`): 10 files (`PRIOR_PRS_MAX_FILES`, the first 10 in PR-file order), 10 commits per path (`PRIOR_PRS_COMMITS_PER_PATH`), 10 results (`PRIOR_PRS_MAX_RESULTS`). With no files the GitHub call is skipped and `history` is `[]`.
+- **Result shape** (`toPriorPrs`): one item per PR number, merged PRs only (`merged_at !== null`), the PR itself excluded, `files_overlap` is the union of the paths that led to it, newest merge first, `notes` is `''`.
+- **Cache**: in-memory in `BlastRadiusService`, key `repoId:headSha`, TTL 600 000 ms (10 min), at most 100 entries with oldest-first eviction. Only successful results are cached; a degraded response is not, so the next load retries. The cache is per process and lost on restart.
+- **Degraded reasons** (`classifyGitHubError`, `PriorPrsReason`): `no_github_token` when `github()` throws `ConfigError`; `rate_limited` on HTTP 429, or 403 with `x-ratelimit-remaining: 0`; `github_failed` for anything else.
+- **GitHub cost** (`OctokitGitHubClient.listPullsTouchingPaths`, `adapters/github/octokit.ts`): for each path one `repos.listCommits` (`path`, `per_page = commitsPerPath`), then one `listPullRequestsAssociatedWithCommit` per **distinct** commit sha (memoised within the call), each wrapped in `withRetry` + `withTimeout`. About `paths + distinct shas` requests, at most 10 + 100 for a full request, paid once per 10-minute cache window per `(repo, PR number, headSha)`. Paths and the shas of each path are fetched sequentially (GitHub secondary rate limits). A degraded result logs one `warn` (`prior-prs: degraded`, with `prId`, `repoId`, `reason` and the error message only). The port method is on `GitHubClient` (`vendor/shared/adapters.ts`) and returns raw `PathPulls[]`; all domain filtering lives in `toPriorPrs`. `MockGitHubClient.pathPulls` can inject canned pulls or an `Error` (`adapters/mocks.ts`).
+
+### Seed fixtures
+
+`db/seed.ts` adds a repo-intel index fixture for the seeded PR #482 outside the `if (!pr)` block, so re-seeding an existing DB adds it. It is idempotent (`onConflictDoNothing`, and a delete + insert for `references`, which has no unique key). `clonePath` stays null, so blast is served by the persistent path. The fixture: `repo_index_state` `full`; the changed symbol `rateLimit` in `src/middleware/ratelimit.ts`; callers `handleWebhook` (`src/api/public/webhooks.ts`) and `resetBuckets` (`src/jobs/reset-buckets.ts`) plus a same-file reference that only the declaring-file filter removes; endpoint `POST /webhooks/stripe` on the first caller file, cron `0 * * * *` on the second, and `GET /public/status` in `src/api/public/index.ts`, which reaches the second caller only through a `file_edges` importer hop.

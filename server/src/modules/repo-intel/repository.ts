@@ -126,8 +126,16 @@ export interface FullSymbolRow {
 export interface ResolvedCallerRow {
   fromPath: string;
   toSymbol: string;
+  /** File that declares `toSymbol` (`references.decl_file`, resolved by the indexer). */
+  declFile: string;
   line: number;
   rank: number;
+}
+
+/** One import edge (`fromFile` imports `toFile`). */
+export interface ImporterEdgeRow {
+  fromFile: string;
+  toFile: string;
 }
 
 export class RepoIntelRepository {
@@ -506,10 +514,11 @@ export class RepoIntelRepository {
     names: string[],
   ): Promise<ResolvedCallerRow[]> {
     if (declFiles.length === 0 || names.length === 0) return [];
-    return this.db
+    const rows = await this.db
       .select({
         fromPath: t.references.fromPath,
         toSymbol: t.references.toSymbol,
+        declFile: t.references.declFile,
         line: t.references.line,
         rank: t.fileRank.rank,
       })
@@ -528,6 +537,21 @@ export class RepoIntelRepository {
           inArray(t.references.toSymbol, names),
         ),
       );
+    // `decl_file` is nullable in the schema, but the `inArray` above excludes NULL.
+    return rows.flatMap((r) => (r.declFile === null ? [] : [{ ...r, declFile: r.declFile }]));
+  }
+
+  /**
+   * Files that import any of `files` (`to_file IN files`). Narrow read on
+   * `file_edges_repo_to_idx (repo_id, to_file)` — unlike `getEdges`, it never
+   * loads the whole edge table.
+   */
+  async getImporters(repoId: string, files: string[]): Promise<ImporterEdgeRow[]> {
+    if (files.length === 0) return [];
+    return this.db
+      .select({ fromFile: t.fileEdges.fromFile, toFile: t.fileEdges.toFile })
+      .from(t.fileEdges)
+      .where(and(eq(t.fileEdges.repoId, repoId), inArray(t.fileEdges.toFile, files)));
   }
 
   /** Per-file facts (endpoints/crons) for the given files. */

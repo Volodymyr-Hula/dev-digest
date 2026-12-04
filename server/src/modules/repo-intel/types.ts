@@ -65,6 +65,8 @@ export interface BlastCallerRow {
   symbol: string;
   /** Which changed symbol this caller reaches. */
   viaSymbol: string;
+  /** Declaring file of `viaSymbol` (`references.decl_file` / the changed symbol's file). */
+  viaFile: string;
   /** 1-based line of the reference (representative; for the BlastRadius view). */
   line: number;
   /** file_rank.rank of the caller file (0 in the degraded/ripgrep path). */
@@ -84,6 +86,10 @@ export interface BlastResult {
   factsByFile?: Record<string, { endpoints: string[]; crons: string[] }>;
   degraded?: boolean;
   reason?: DegradedReason;
+  /** Which path produced this result. */
+  source: 'persistent' | 'fallback';
+  /** `repo_index_state.status` of the repo, or `'none'` (no row read / no row). */
+  indexStatus: IndexStatus | 'none';
 }
 
 // ---------------------------------------------------------------------------

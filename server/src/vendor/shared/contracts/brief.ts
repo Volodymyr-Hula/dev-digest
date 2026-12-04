@@ -113,6 +113,11 @@ export const BlastCaller = z.object({
   name: z.string(),
   file: z.string(),
   line: z.number().int(),
+  rank: z.number().optional(),
+  /** Endpoints reachable from this caller's file (incl. importer hop). Omitted when none. */
+  endpoints: z.array(z.string()).optional(),
+  /** Crons reachable from this caller's file (incl. importer hop). Omitted when none. */
+  crons: z.array(z.string()).optional(),
 });
 export type BlastCaller = z.infer<typeof BlastCaller>;
 
@@ -121,13 +126,42 @@ export const DownstreamImpact = z.object({
   callers: z.array(BlastCaller),
   endpoints_affected: z.array(z.string()),
   crons_affected: z.array(z.string()),
+  file: z.string().optional(),
+  kind: z.string().optional(),
+  rank: z.number().optional(),
+  callers_truncated: z.boolean().optional(),
 });
 export type DownstreamImpact = z.infer<typeof DownstreamImpact>;
+
+export const BlastDegradedReason = z.enum([
+  'flag_off',
+  'index_failed',
+  'index_partial',
+  'repo_too_large',
+  'no_data',
+]);
+export type BlastDegradedReason = z.infer<typeof BlastDegradedReason>;
 
 export const BlastRadius = z.object({
   changed_symbols: z.array(ChangedSymbol),
   downstream: z.array(DownstreamImpact),
   summary: z.string(),
+  counts: z
+    .object({
+      symbols: z.number().int(),
+      callers: z.number().int(),
+      endpoints: z.number().int(),
+      crons: z.number().int(),
+    })
+    .optional(),
+  limits: z
+    .object({
+      max_callers_per_symbol: z.number().int(),
+      bfs_depth: z.number().int(),
+    })
+    .optional(),
+  degraded: z.boolean().optional(),
+  reason: BlastDegradedReason.optional(),
 });
 export type BlastRadius = z.infer<typeof BlastRadius>;
 
@@ -164,6 +198,15 @@ export const PrHistory = z.object({
   history: z.array(PrHistoryItem),
 });
 export type PrHistory = z.infer<typeof PrHistory>;
+
+export const PriorPrsReason = z.enum(['no_github_token', 'github_failed', 'rate_limited']);
+export type PriorPrsReason = z.infer<typeof PriorPrsReason>;
+
+export const PriorPrsResponse = PrHistory.extend({
+  degraded: z.boolean().optional(),
+  reason: PriorPrsReason.optional(),
+});
+export type PriorPrsResponse = z.infer<typeof PriorPrsResponse>;
 
 // ---- Smart Diff ----
 export const SmartDiffRole = z.enum(['core', 'tests', 'wiring', 'docs', 'boilerplate']);

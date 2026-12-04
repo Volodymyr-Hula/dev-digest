@@ -17,6 +17,7 @@ import type {
   OpenPrPayload,
   CommitFilesPayload,
   IssueMeta,
+  PathPulls,
   GitClient,
   CloneOptions,
   UnifiedDiff,
@@ -133,7 +134,19 @@ export interface MockGitHubOptions {
    * `Issue #N` stub). A `null` entry simulates a 404 (getIssue throws).
    */
   issues?: Record<number, Partial<IssueMeta> | null>;
+  /**
+   * Canned result of listPullsTouchingPaths, keyed by path. Paths without an
+   * entry get the default pulls (two merged PRs and one unmerged). An `Error`
+   * makes the call throw it (e.g. `Object.assign(new Error('rate limit'), { status: 429 })`).
+   */
+  pathPulls?: PathPulls[] | Error;
 }
+
+const DEFAULT_PATH_PULLS: PathPulls['pulls'] = [
+  { number: 101, title: 'Refactor request pipeline', author: 'marisa.koch', merged_at: '2026-05-20T10:00:00Z' },
+  { number: 102, title: 'Fix cache invalidation', author: 'dev.sam', merged_at: '2026-05-10T09:00:00Z' },
+  { number: 103, title: 'WIP: experiment (closed unmerged)', author: 'dev.sam', merged_at: null },
+];
 
 export class MockGitHubClient implements GitHubClient {
   public posted: { n: number; review: GitHubReviewPayload }[] = [];
@@ -141,6 +154,8 @@ export class MockGitHubClient implements GitHubClient {
   public openedPrs: OpenPrPayload[] = [];
   public committed: CommitFilesPayload[] = [];
   public createdComments: CreateReviewCommentInput[] = [];
+  /** Every listPullsTouchingPaths call, for cache/cap assertions. */
+  public pathPullsCalls: { paths: string[]; commitsPerPath: number }[] = [];
 
   constructor(private opts: MockGitHubOptions = {}) {}
 
@@ -244,6 +259,20 @@ export class MockGitHubClient implements GitHubClient {
     const custom = this.opts.issues?.[n];
     if (custom === null) throw new Error(`Not Found: issue #${n}`);
     return { number: n, title: `Issue #${n}`, body: 'mock issue', state: 'open', ...custom };
+  }
+
+  async listPullsTouchingPaths(
+    _repo: RepoRef,
+    paths: string[],
+    opts: { commitsPerPath: number },
+  ): Promise<PathPulls[]> {
+    this.pathPullsCalls.push({ paths: [...paths], commitsPerPath: opts.commitsPerPath });
+    const canned = this.opts.pathPulls;
+    if (canned instanceof Error) throw canned;
+    return paths.map((path) => ({
+      path,
+      pulls: canned?.find((c) => c.path === path)?.pulls ?? DEFAULT_PATH_PULLS,
+    }));
   }
 
   async currentLogin(): Promise<string> {

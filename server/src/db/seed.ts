@@ -262,6 +262,109 @@ export async function seed(db: Db): Promise<{ workspaceId: string; userId: strin
     })
     .onConflictDoNothing();
 
+  // ---- repo-intel index fixture for PR #482 (blast radius, no live indexer) ----
+  // Outside `if (!pr)` so re-seeding an existing DB adds it. Every insert is
+  // idempotent: PK/unique-backed tables use onConflictDoNothing; `references`
+  // has no unique key, so its fixture rows are replaced (delete + insert).
+  // `clonePath` stays null, so blast is served by the persistent path only.
+  const RATELIMIT = 'src/middleware/ratelimit.ts';
+  const WEBHOOKS = 'src/api/public/webhooks.ts';
+  const RESET_BUCKETS = 'src/jobs/reset-buckets.ts';
+  const PUBLIC_ROUTES = 'src/api/public/index.ts';
+
+  await db
+    .insert(t.repoIndexState)
+    .values({
+      repoId,
+      // Non-empty on purpose: '' is the indexer's "no commit yet" placeholder.
+      lastIndexedSha: 'a1b2c3d4e5f6',
+      indexerVersion: 2,
+      status: 'full',
+      filesIndexed: 5,
+      filesSkipped: 0,
+      stats: { durationMs: 0 },
+    })
+    .onConflictDoNothing();
+
+  await db
+    .insert(t.symbols)
+    .values([
+      {
+        repoId,
+        path: RATELIMIT,
+        name: 'rateLimit',
+        kind: 'function',
+        line: 20,
+        endLine: 70,
+        exported: true,
+        signature: 'export function rateLimit(opts: RateLimitOptions): Middleware',
+      },
+      // Callers' enclosing symbols: the facade names a caller by the nearest
+      // symbol at or above the reference line.
+      {
+        repoId,
+        path: WEBHOOKS,
+        name: 'handleWebhook',
+        kind: 'function',
+        line: 10,
+        endLine: 40,
+        exported: true,
+        signature: 'export async function handleWebhook(req: Request): Promise<Response>',
+      },
+      {
+        repoId,
+        path: RESET_BUCKETS,
+        name: 'resetBuckets',
+        kind: 'function',
+        line: 5,
+        endLine: 20,
+        exported: true,
+        signature: 'export async function resetBuckets(): Promise<void>',
+      },
+    ])
+    .onConflictDoNothing();
+
+  await db
+    .delete(t.references)
+    .where(
+      and(
+        eq(t.references.repoId, repoId),
+        eq(t.references.declFile, RATELIMIT),
+        eq(t.references.toSymbol, 'rateLimit'),
+      ),
+    );
+  await db.insert(t.references).values([
+    { repoId, fromPath: WEBHOOKS, toSymbol: 'rateLimit', line: 24, declFile: RATELIMIT },
+    { repoId, fromPath: RESET_BUCKETS, toSymbol: 'rateLimit', line: 12, declFile: RATELIMIT },
+    // Same-file reference: ranked below, so only the declaring-file exclusion drops it.
+    { repoId, fromPath: RATELIMIT, toSymbol: 'rateLimit', line: 90, declFile: RATELIMIT },
+  ]);
+
+  // `getResolvedCallers` inner-joins file_rank, so every reference file needs a row.
+  await db
+    .insert(t.fileRank)
+    .values([
+      { repoId, filePath: WEBHOOKS, pagerank: 0.2, hotness: 0, rank: 0.2, percentile: 90 },
+      { repoId, filePath: RESET_BUCKETS, pagerank: 0.1, hotness: 0, rank: 0.1, percentile: 70 },
+      { repoId, filePath: RATELIMIT, pagerank: 0.3, hotness: 0, rank: 0.3, percentile: 95 },
+    ])
+    .onConflictDoNothing();
+
+  await db
+    .insert(t.fileFacts)
+    .values([
+      { repoId, filePath: WEBHOOKS, endpoints: ['POST /webhooks/stripe'], crons: [] },
+      { repoId, filePath: RESET_BUCKETS, endpoints: [], crons: ['0 * * * *'] },
+      { repoId, filePath: PUBLIC_ROUTES, endpoints: ['GET /public/status'], crons: [] },
+    ])
+    .onConflictDoNothing();
+
+  // The routes file imports caller 2 → its endpoint reaches caller 2 via the importer hop.
+  await db
+    .insert(t.fileEdges)
+    .values({ repoId, fromFile: PUBLIC_ROUTES, toFile: RESET_BUCKETS })
+    .onConflictDoNothing();
+
   // ---- built-in agents (the starter presets) ----
   // Prompt bodies live in ./seed-prompts.ts (mirrored in docs/agent-prompts/*.md).
   const seedAgents: Array<typeof t.agents.$inferInsert> = [

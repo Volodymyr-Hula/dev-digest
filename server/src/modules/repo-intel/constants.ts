@@ -51,3 +51,17 @@ export const HOTNESS_WINDOW_DAYS = 180;
 export const DEFAULT_REPO_MAP_TOKEN_BUDGET = 1500;
 /** Signatures are trimmed to this many chars in the parse phase (cache stability). */
 export const MAX_SIGNATURE_CHARS = 120;
+
+// --- Test-file filter (blast radius) ----------------------------------------
+/**
+ * Paths that are tests, not production code. A match (on the repo-relative,
+ * `/`-separated path) removes the file from the blast radius: its symbols are
+ * not "changed symbols", it is not a caller, and its facts feed nothing.
+ *
+ * - `.test.` / `.spec.` file names for ts/tsx/js/jsx/mjs/cjs (covers `*.it.test.ts`)
+ * - any path segment named `test`, `tests`, `__tests__` or `e2e`, at the root or nested
+ */
+export const TEST_FILE_PATTERNS: readonly RegExp[] = [
+  /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/,
+  /(?:^|\/)(?:test|tests|__tests__|e2e)\//,
+];

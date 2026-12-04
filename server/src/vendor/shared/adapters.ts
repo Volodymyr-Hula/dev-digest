@@ -140,6 +140,10 @@ export interface CommitFilesPayload {
   files: CommitFile[];
 }
 
+/** A PR reached from a commit that touched a path (raw transport data; the caller filters). */
+export interface PathPull { number: number; title: string; author: string; merged_at: string | null }
+export interface PathPulls { path: string; pulls: PathPull[] }
+
 export interface GitHubClient {
   listPullRequests(repo: RepoRef): Promise<PrMeta[]>;
   getPullRequest(repo: RepoRef, n: number): Promise<PrDetail>;
@@ -164,6 +168,12 @@ export interface GitHubClient {
   getIssue(repo: RepoRef, n: number): Promise<IssueMeta>;
   /** GET /user — for "posting as @user". */
   currentLogin(): Promise<string>;
+  /** PRs associated with the latest `commitsPerPath` commits touching each path (default branch). */
+  listPullsTouchingPaths(
+    repo: RepoRef,
+    paths: string[],
+    opts: { commitsPerPath: number },
+  ): Promise<PathPulls[]>;
 }
 
 // ---------- Git (simple-git, heavy) ----------
