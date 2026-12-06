@@ -23,6 +23,7 @@ BASE_REF="${PR_SELF_REVIEW_BASE:-origin/main}"
 # Paths no review skill covers: changing only these never needs a review.
 EXCLUDES=(
   ':(exclude,glob)**/*.md'
+  ':(exclude,glob)**/specs/*.ledger.jsonl'  # workflow-retro ledgers: a hook appends to them on every step
   ':(exclude)reports'
   ':(exclude)research_notes'
   ':(exclude).claude'

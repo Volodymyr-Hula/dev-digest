@@ -13,7 +13,7 @@ skills:
   - client-layout
   - next-best-practices
   - react-best-practices
-model: opus
+model: sonnet
 effort: high
 maxTurns: 20
 color: orange
