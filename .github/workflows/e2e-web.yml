@@ -34,6 +34,9 @@ env:
   DATABASE_URL: postgres://devdigest:devdigest@localhost:55432/devdigest
   NEXT_PUBLIC_API_BASE: http://localhost:13001
   E2E_BASE_URL: http://localhost:13000
+  # A full run opens PR pages faster than the API's default 120 req/min per IP,
+  # so late flows got 429s (e.g. smart-diff in flow 13). Same as scripts/e2e.sh.
+  RATE_LIMIT_MAX: '10000'
 
 jobs:
   e2e:
@@ -118,6 +121,10 @@ jobs:
         run: |
           npm ci
           npm test
+
+      - name: Print API log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/api.log" || true
 
       - name: Upload failure artifacts
         if: failure()
