@@ -40,6 +40,10 @@ const EnvSchema = z.object({
   // docs that agents and skills may attach. Unset/empty → DEFAULT_PROJECT_DOC_GLOBS.
   // `;` (not `,`) because the default glob itself contains `{a,b}` alternation.
   PROJECT_DOCS_GLOBS: z.string().optional(),
+  // Global per-IP request budget per minute (`@fastify/rate-limit`, src/app.ts).
+  // scripts/e2e.sh raises it: a full browser e2e run loads PR pages fast enough
+  // to exceed 120/min from one IP.
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   // `.env` (and .env.example) ship `LOG_LEVEL=` empty; an empty string is not a
   // valid enum member, so coerce '' → undefined to fall through to the default.
@@ -62,6 +66,8 @@ export type AppConfig = {
   /** Browser origins allowed to call the API (CORS + Origin check). */
   allowedOrigins: string[];
   webPort: number;
+  /** Global per-IP requests per minute (RATE_LIMIT_MAX, default 120). */
+  rateLimitMax: number;
   /** Absolute path where repos are cloned (~/.devdigest/workspace by default). */
   cloneDir: string;
   /** Absolute path to the writable secrets store (BYO keys from the UI). */
@@ -125,6 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ],
     allowedOrigins: [`http://localhost:${parsed.WEB_PORT}`, `http://127.0.0.1:${parsed.WEB_PORT}`],
     webPort: parsed.WEB_PORT,
+    rateLimitMax: parsed.RATE_LIMIT_MAX,
     cloneDir,
     secretsPath: join(homedir(), '.devdigest', 'secrets.json'),
     nodeEnv: parsed.NODE_ENV,
