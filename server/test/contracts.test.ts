@@ -7,6 +7,9 @@ import {
   Risks,
   PrHistory,
   PrBrief,
+  PrBriefGenerated,
+  PrBriefResponse,
+  ReviewFocusItem,
   PriorPrsResponse,
   SmartDiff,
   Conformance,
@@ -22,6 +25,7 @@ import {
   FEATURE_MODELS,
 } from '@devdigest/shared';
 import { toJsonSchema } from '../src/platform/structured.js';
+import * as t from '../src/db/schema.js';
 
 /**
  * Contract tests — parse/round-trip the fixtures from data.jsx/data2.jsx
@@ -296,6 +300,26 @@ describe('RunTrace project_context (SPEC-01, C-06, AC-086)', () => {
   });
 });
 
+/** A stored PR brief as the API serves it (SPEC-03 C-02). */
+const validBrief = (over: Record<string, unknown> = {}) => ({
+  summary: 'Adds a limiter.',
+  risks: { risks: [{ kind: 'security', title: 'T', explanation: 'E', severity: 'high', file_refs: ['a.ts:1-3'] }] },
+  review_focus: [{ file: 'a.ts', line: 1, reason: 'start here' }],
+  intent: { intent: 'x', in_scope: ['a'], out_of_scope: ['b'] },
+  blast: null,
+  history: null,
+  head_sha: 'a1b2c3d4',
+  generated_at: '2026-12-06T09:00:00.000Z',
+  model: 'gpt-4.1',
+  provider: 'openai',
+  tokens_in: 2400,
+  tokens_out: 410,
+  cost_usd: 0.014,
+  missing_inputs: ['blast'],
+  dropped_refs: 0,
+  ...over,
+});
+
 describe('BlastRadius additive fields + PriorPrsResponse (blast-radius FR-001, FR-003)', () => {
   // Shape persisted before the additive fields existed: must keep parsing so stored PrBriefs stay valid.
   const legacyBlast = {
@@ -372,14 +396,10 @@ describe('BlastRadius additive fields + PriorPrsResponse (blast-radius FR-001, F
   });
 
   it('PrBrief with a legacy blast still parses; so does one with an extended blast', () => {
-    const brief = {
-      intent: { intent: 'x', in_scope: ['a'], out_of_scope: ['b'] },
-      risks: { risks: [] },
-      history: { history },
-    };
+    const brief = validBrief({ history: { history } });
     expect(PrBrief.safeParse({ ...brief, blast: legacyBlast }).success).toBe(true);
     const extended = PrBrief.parse({ ...brief, blast: extendedBlast });
-    expect(extended.blast.reason).toBe('index_partial');
+    expect(extended.blast?.reason).toBe('index_partial');
   });
 
   it('PriorPrsResponse parses with and without degraded/reason', () => {
@@ -476,6 +496,93 @@ describe('feature-model registry: review_intent', () => {
       label: 'PR Intent (classifier)',
       defaultProvider: 'openrouter',
       defaultModel: 'deepseek/deepseek-v4-flash',
+    });
+  });
+});
+
+describe('PR Brief contracts (SPEC-03 C-01..C-06)', () => {
+  const generated = {
+    summary: 'Adds a limiter.',
+    risks: [{ kind: 'security', title: 'T', explanation: 'E', severity: 'medium', file_refs: ['a.ts', 'a.ts:12', 'a.ts:12-18'] }],
+    review_focus: [{ file: 'a.ts', line: 12, reason: 'start here' }],
+  };
+
+  it('C-01: PrBriefGenerated accepts the model output shape (refs as path | path:line | path:start-end)', () => {
+    expect(PrBriefGenerated.parse(generated)).toEqual(generated);
+    expect(PrBriefGenerated.safeParse({ summary: 's', risks: [], review_focus: [] }).success).toBe(true);
+  });
+
+  it('C-01: PrBriefGenerated rejects a missing summary, an unknown severity and a non-integer line', () => {
+    const { summary: _summary, ...noSummary } = generated;
+    expect(PrBriefGenerated.safeParse(noSummary).success).toBe(false);
+    expect(
+      PrBriefGenerated.safeParse({ ...generated, risks: [{ ...generated.risks[0], severity: 'critical' }] }).success,
+    ).toBe(false);
+    expect(
+      PrBriefGenerated.safeParse({ ...generated, review_focus: [{ file: 'a.ts', line: 1.5, reason: 'r' }] }).success,
+    ).toBe(false);
+    expect(PrBriefGenerated.safeParse({ ...generated, review_focus: [{ file: 'a.ts', reason: 'r' }] }).success).toBe(false);
+  });
+
+  it('C-01: the model-facing schema is strict-json-schema safe (no length/size keywords) and has exactly summary, risks, review_focus', () => {
+    const { schema } = toJsonSchema(PrBriefGenerated, 'PrBriefGenerated');
+    const text = JSON.stringify(schema);
+    for (const keyword of ['minLength', 'maxLength', 'minItems', 'maxItems', 'minimum', 'maximum']) {
+      expect(text).not.toContain(`"${keyword}"`);
+    }
+    expect(Object.keys((schema as { properties: object }).properties).sort()).toEqual(['review_focus', 'risks', 'summary']);
+  });
+
+  it('C-02: PrBrief parses the stored shape, with nullable intent, blast and history', () => {
+    const full = PrBrief.parse(validBrief());
+    expect(full.head_sha).toBe('a1b2c3d4');
+    expect(full.review_focus[0]).toEqual({ file: 'a.ts', line: 1, reason: 'start here' });
+
+    expect(PrBrief.safeParse(validBrief({ intent: null, blast: null, history: null, cost_usd: null })).success).toBe(true);
+    expect(PrBrief.safeParse(validBrief({ missing_inputs: ['intent', 'blast', 'description', 'specs'] })).success).toBe(true);
+    expect(PrBrief.safeParse(validBrief({ history: { history: [{ pr_number: 401, title: 't', merged_at: '2026-03-18', author: 'a', files_overlap: [], notes: '' }] } })).success).toBe(true);
+  });
+
+  it('C-02: PrBrief rejects a focus line below 1, a negative dropped_refs, non-integer tokens, an unknown missing input and a missing head_sha', () => {
+    expect(PrBrief.safeParse(validBrief({ review_focus: [{ file: 'a.ts', line: 0, reason: 'r' }] })).success).toBe(false);
+    expect(ReviewFocusItem.safeParse({ file: 'a.ts', line: 0, reason: 'r' }).success).toBe(false);
+    expect(ReviewFocusItem.safeParse({ file: 'a.ts', line: 1, reason: 'r' }).success).toBe(true);
+    expect(PrBrief.safeParse(validBrief({ dropped_refs: -1 })).success).toBe(false);
+    expect(PrBrief.safeParse(validBrief({ tokens_in: 1.5 })).success).toBe(false);
+    expect(PrBrief.safeParse(validBrief({ missing_inputs: ['history'] })).success).toBe(false);
+    const { head_sha: _h, ...noHead } = validBrief();
+    expect(PrBrief.safeParse(noHead).success).toBe(false);
+  });
+
+  it('C-02: the pre-brief shape (intent, blast, risks, history only) no longer parses, so an old stored row reads as "no brief"', () => {
+    const legacy = {
+      intent: { intent: 'x', in_scope: [], out_of_scope: [] },
+      blast: { changed_symbols: [], downstream: [], summary: 's' },
+      risks: { risks: [] },
+      history: { history: [] },
+    };
+    expect(PrBrief.safeParse(legacy).success).toBe(false);
+  });
+
+  it('C-03/C-04: PrBriefResponse is { brief, stale } and allows brief null', () => {
+    expect(PrBriefResponse.parse({ brief: null, stale: false })).toEqual({ brief: null, stale: false });
+    const withBrief = PrBriefResponse.parse({ brief: validBrief(), stale: true });
+    expect(withBrief.stale).toBe(true);
+    expect(withBrief.brief?.model).toBe('gpt-4.1');
+    expect(PrBriefResponse.safeParse({ brief: null }).success).toBe(false);
+    expect(PrBriefResponse.safeParse({ stale: false }).success).toBe(false);
+  });
+
+  it('C-06: agent_runs accepts kind "brief" and has a nullable integer attempts column', () => {
+    expect(t.agentRuns.kind.enumValues).toEqual(expect.arrayContaining(['review', 'intent', 'brief']));
+    expect(t.agentRuns.attempts.notNull).toBe(false);
+    expect(t.agentRuns.attempts.dataType).toBe('number');
+  });
+
+  it('the risk_brief feature model exists with the documented default (openai gpt-4.1)', () => {
+    expect(FEATURE_MODELS.find((f) => f.id === 'risk_brief')).toMatchObject({
+      defaultProvider: 'openai',
+      defaultModel: 'gpt-4.1',
     });
   });
 });
