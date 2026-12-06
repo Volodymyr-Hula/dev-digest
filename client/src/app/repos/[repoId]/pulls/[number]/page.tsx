@@ -59,13 +59,24 @@ export default function PRDetailPage() {
 
   const tab = search.get("tab") ?? "overview";
   const traceRunId = search.get("trace");
-  const setParam = (key: string, val: string | null) => {
+  // Several params change in ONE router.replace (a null value removes the param).
+  const setParams = (updates: Record<string, string | null>) => {
     const sp = new URLSearchParams(search.toString());
-    if (val == null) sp.delete(key);
-    else sp.set(key, val);
+    for (const [key, val] of Object.entries(updates)) {
+      if (val == null) sp.delete(key);
+      else sp.set(key, val);
+    }
     router.replace(`/repos/${repoId}/pulls/${number}${sp.toString() ? `?${sp.toString()}` : ""}`);
   };
-  const setTab = (t: string) => setParam("tab", t);
+  const setParam = (key: string, val: string | null) => setParams({ [key]: val });
+  // A tab switch drops the diff target (file/line) so it doesn't re-fire later.
+  const setTab = (t: string) => setParams({ tab: t, file: null, line: null });
+  // Open a file (and line) of the PR in Files changed: tab + target in one URL update.
+  const openFile = (file: string, line: number | null) =>
+    setParams({ tab: "diff", file, line: line != null ? String(line) : null });
+  const targetFile = search.get("file");
+  const lineParam = Number(search.get("line"));
+  const targetLine = Number.isInteger(lineParam) && lineParam >= 1 ? lineParam : null;
 
   // Reviews come newest-first; each is its own run (grouped into accordions).
   const runs = reviews ?? [];
@@ -141,6 +152,8 @@ export default function PRDetailPage() {
             repoId={repoId}
             repoFullName={repoFullName}
             headSha={pr.head_sha}
+            changedPaths={pr.files.map((f) => f.path)}
+            onOpenFile={openFile}
           />
         )}
 
@@ -177,6 +190,8 @@ export default function PRDetailPage() {
             canComment={pr.status === "open"}
             repoFullName={repoFullName}
             headSha={pr.head_sha}
+            targetFile={targetFile}
+            targetLine={targetLine}
           />
         )}
       </div>

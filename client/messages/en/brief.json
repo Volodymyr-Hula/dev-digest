@@ -15,5 +15,47 @@
     "blame": "blame",
     "noHistory": "No history available for this line.",
     "noCommits": "No commits found for this line."
-  }
+  },
+  "section": {
+    "title": "PR Brief",
+    "label": "PR Brief"
+  },
+  "generate": "Generate brief",
+  "generateHint": "Generating makes one model request from this PR's intent, blast radius, file list and attached specs.",
+  "refresh": "Refresh brief",
+  "retry": "Retry",
+  "error": "Couldn't generate the brief.",
+  "loadError": "Couldn't load the PR brief.",
+  "outdated": "Outdated — generated for {sha}",
+  "meta": "{model} · {tokensIn} → {tokensOut} · {cost} · {time}",
+  "missing": {
+    "title": "Generated without: {list}",
+    "intent": "intent",
+    "blast": "blast radius",
+    "description": "PR description",
+    "specs": "specs"
+  },
+  "riskAreas": "Risk areas",
+  "reviewFocus": "Review focus",
+  "reviewFocusCount": "{count, plural, one {# item} other {# items}}",
+  "noFocus": "No review focus items.",
+  "fileNotInDiff": "File not in this PR's diff",
+  "lineNotInDiff": "Line {line} is not in the diff — showing file",
+  "severity": {
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low"
+  },
+  "expand": "Expand {title}",
+  "collapse": "Collapse {title}",
+  "openFile": "Open {ref} in Files changed",
+  "noRefs": "No file references.",
+  "facts": {
+    "inScope": "In scope",
+    "outOfScope": "Out of scope",
+    "none": "None",
+    "blastCounts": "{symbols} symbols · {callers} callers · {endpoints} endpoints · {crons} crons"
+  },
+  "loading": "Generating the brief…",
+  "loadingBrief": "Loading the PR brief…"
 }
