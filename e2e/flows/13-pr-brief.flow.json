@@ -1,0 +1,65 @@
+{
+  "name": "PR Brief: Overview shows the seeded brief with Risk areas and Review focus, and a focus item opens its file in Files changed",
+  "description": "Open PR #482 (Overview is the default tab) and confirm the PR Brief region served from the seeded pr_brief row (head_sha equals the PR head, so it is not outdated): summary, a Risk areas block with the seeded risk, a Review focus block with its one item. Click the focus item: the URL gains tab=diff, file=src%2Fconfig.ts and line=12 and the target file card opens with line 12 marked. The block titles are CSS-uppercased (F8), so they are asserted through the section aria-labels. Generation itself is not covered (needs a model key). Read-only (no Generate / Refresh click, no mutation, no model call). Assumes a freshly seeded DB (see seed-fixtures.md).",
+  "steps": [
+    { "cmd": ["open", "{BASE}/"], "label": "load the app root" },
+    { "cmd": ["wait", "--url", "/pulls"], "label": "land on the PR list" },
+    { "cmd": ["wait", "--text", "Add rate limiting to public API endpoints"], "label": "seeded PR title row is visible" },
+    { "cmd": ["find", "text", "Add rate limiting to public API endpoints", "click"], "label": "open the PR row" },
+    { "cmd": ["wait", "--url", "/pulls/482"], "label": "navigate to the PR detail route" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "PR detail and brief data settle" },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"pr-brief\"]", "aria-label"],
+      "label": "the PR Brief region is labelled 'PR Brief'",
+      "assert": { "stdoutIncludes": "PR Brief" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"brief-summary\"]"],
+      "label": "the seeded brief summary renders (stored brief shown, no Generate needed)",
+      "assert": { "stdoutIncludes": "Adds a token-bucket rate limiter to the public API" }
+    },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"brief-risks\"]", "aria-label"],
+      "label": "the Risk areas block is present",
+      "assert": { "stdoutIncludes": "Risk areas" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"brief-risks\"]"],
+      "label": "the seeded risk is listed with its severity and first file ref",
+      "assert": { "stdoutInOrder": ["Rate-limit settings added next to a hardcoded secret", "High", "src/config.ts:12"] }
+    },
+    {
+      "cmd": ["get", "attr", "[data-testid=\"brief-focus\"]", "aria-label"],
+      "label": "the Review focus block is present",
+      "assert": { "stdoutIncludes": "Review focus" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"brief-focus-count\"]"],
+      "label": "the Review focus header counts 1 item",
+      "assert": { "stdoutIncludes": "1 item" }
+    },
+    {
+      "cmd": ["get", "text", "[data-testid=\"brief-focus\"]"],
+      "label": "the focus item reads file:line — reason",
+      "assert": { "stdoutInOrder": ["src/config.ts:12", "New rate-limit settings sit next to a credential-like value."] }
+    },
+    { "cmd": ["scrollintoview", "[data-testid=\"brief-focus\"] button"], "label": "scroll the focus item into view (the PR page scrolls inside an inner container, so an off-screen click is silently lost)" },
+    { "cmd": ["find", "role", "button", "click", "--name", "New rate-limit settings sit next to a credential-like value."], "label": "click the Review focus item" },
+    { "cmd": ["wait", "--url", "tab=diff"], "label": "the URL switches to the Files changed tab" },
+    { "cmd": ["wait", "--url", "file=src%2Fconfig.ts"], "label": "the URL carries the target file (URL-encoded path)" },
+    { "cmd": ["wait", "--url", "line=12"], "label": "the URL carries the target line" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "diff, findings and comments fetches settle" },
+    { "cmd": ["wait", "--text", "Reviewer-ordered diff"], "label": "the Files changed tab is rendered" },
+    { "cmd": ["wait", "--text", "Core"], "label": "the Smart-diff groups have loaded (the Core group holds src/config.ts; waits out a throttled smart-diff fetch)" },
+    {
+      "cmd": ["get", "text", "[data-testid=\"smart-diff-groups\"]"],
+      "label": "the target file card src/config.ts is on the page",
+      "assert": { "stdoutIncludes": "src/config.ts" }
+    },
+    {
+      "cmd": ["get", "count", "[data-target-line=\"12\"]"],
+      "label": "the target file card is open and line 12 is marked as the target",
+      "assert": { "stdoutIncludes": "1" }
+    }
+  ]
+}
