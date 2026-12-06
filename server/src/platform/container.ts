@@ -44,6 +44,8 @@ import { ProjectContextRepository } from '../modules/project-context/repository.
 import { ProjectContextService } from '../modules/project-context/service.js';
 import { OnboardingRepository } from '../modules/onboarding/repository.js';
 import { OnboardingService } from '../modules/onboarding/service.js';
+import { BriefRepository } from '../modules/brief/repository.js';
+import { BriefService } from '../modules/brief/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -103,6 +105,7 @@ export class Container {
   private _blastRadius?: BlastRadiusService;
   private _projectContext?: ProjectContextService;
   private _onboarding?: OnboardingService;
+  private _brief?: BriefService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -233,6 +236,29 @@ export class Container {
       jobs: this.jobs,
     });
     return this._onboarding;
+  }
+
+  /** The PR-brief service: lazy, cached, narrow deps (adapters and the LLM resolved at use time). */
+  get briefService(): BriefService {
+    this._brief ??= new BriefService({
+      repo: new BriefRepository(this.db),
+      intent: { get: (ws, prId) => this.intentService.get(ws, prId) },
+      blast: { getBlast: (ws, prId) => this.blastRadiusService.getBlast(ws, prId) },
+      smartDiff: { get: (ws, prId) => this.smartDiffService.get(ws, prId) },
+      // Sorted by name then id: `listEnabled` has no ORDER BY and the spec union order must be stable.
+      enabledAgentIds: async (ws) =>
+        (await this.agentsRepo.listEnabled(ws))
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+          .map((a) => a.id),
+      specs: (input) => this.projectContextService.assembleForRun(input),
+      llm: (provider) => this.llm(provider),
+      resolveModel: (ws) => this.resolveFeatureModel(ws, 'risk_brief'),
+      tokenizer: {
+        count: (text) => this.tokenizer.count(text),
+        head: (text, max) => this.tokenizer.head(text, max),
+      },
+    });
+    return this._brief;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

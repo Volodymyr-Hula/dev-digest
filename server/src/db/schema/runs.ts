@@ -29,8 +29,10 @@ export const agentRuns = pgTable('agent_runs', {
   score: integer('score'),
   /** Findings that tripped the agent's gate (severity ≥ ciFailOn). */
   blockers: integer('blockers'),
-  /** 'review' = an agent review run; 'intent' = the PR-intent classifier call (agent_id null). */
-  kind: text('kind', { enum: ['review', 'intent'] }).notNull().default('review'),
+  /** 'review' = an agent review run; 'intent' = the PR-intent classifier call; 'brief' = the PR Brief call (agent_id null for both). */
+  kind: text('kind', { enum: ['review', 'intent', 'brief'] }).notNull().default('review'),
+  /** Structured-output attempts of a single LLM call (reprompts included); null for review runs. */
+  attempts: integer('attempts'),
 });
 
 /** Whole trace of one run as a SINGLE jsonb document. */

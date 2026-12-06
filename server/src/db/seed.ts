@@ -262,6 +262,51 @@ export async function seed(db: Db): Promise<{ workspaceId: string; userId: strin
     })
     .onConflictDoNothing();
 
+  // ---- PR #482 brief (shown on the Overview tab; no LLM call needed) ----
+  // head_sha equals the PR's head, so the brief is not outdated. The risk ref and the
+  // review-focus line point at src/config.ts line 12, a line the seeded diff renders.
+  await db
+    .insert(t.prBrief)
+    .values({
+      prId: pr!.id,
+      json: {
+        summary:
+          'Adds a token-bucket rate limiter to the public API and wires its limits through configuration. Review the new middleware and how its settings are read.',
+        risks: {
+          risks: [
+            {
+              kind: 'security',
+              title: 'Rate-limit settings added next to a hardcoded secret',
+              explanation:
+                'The config change adds rate-limit options in the same block as a literal credential; check that no secret is committed with it.',
+              severity: 'high',
+              file_refs: ['src/config.ts:12'],
+            },
+          ],
+        },
+        review_focus: [
+          { file: 'src/config.ts', line: 12, reason: 'New rate-limit settings sit next to a credential-like value.' },
+        ],
+        intent: {
+          intent: 'Add token-bucket rate limiting to the public API so unauthenticated clients cannot abuse it.',
+          in_scope: ['Rate-limiting middleware for public endpoints', 'Rate-limit configuration'],
+          out_of_scope: ['Authenticated API behaviour', 'Billing logic'],
+        },
+        blast: null,
+        history: null,
+        head_sha: pr!.headSha,
+        generated_at: '2026-12-01T09:00:00.000Z',
+        model: 'seed',
+        provider: 'openai',
+        tokens_in: 2400,
+        tokens_out: 410,
+        cost_usd: null,
+        missing_inputs: ['blast', 'specs'],
+        dropped_refs: 0,
+      },
+    })
+    .onConflictDoNothing();
+
   // ---- repo-intel index fixture for PR #482 (blast radius, no live indexer) ----
   // Outside `if (!pr)` so re-seeding an existing DB adds it. Every insert is
   // idempotent: PK/unique-backed tables use onConflictDoNothing; `references`
