@@ -76,6 +76,26 @@ export const SkillUsed = z.object({
 });
 export type SkillUsed = z.infer<typeof SkillUsed>;
 
+/** Who attached a project document (SPEC-01, C-06). */
+export const ProjectContextSource = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('agent') }),
+  z.object({ kind: z.literal('skill'), id: z.string(), name: z.string() }),
+]);
+export type ProjectContextSource = z.infer<typeof ProjectContextSource>;
+
+export const ProjectContextStatus = z.enum(['included', 'truncated', 'missing', 'unreadable', 'skipped_budget']);
+export type ProjectContextStatus = z.infer<typeof ProjectContextStatus>;
+
+/** One requested project document and what happened to it in this run. */
+export const ProjectContextEntry = z.object({
+  path: z.string(),
+  sources: z.array(ProjectContextSource),
+  tokens: z.number().int().nonnegative(),
+  status: ProjectContextStatus,
+  reason: z.string().optional(),
+});
+export type ProjectContextEntry = z.infer<typeof ProjectContextEntry>;
+
 /** The single-document trace stored in `run_traces.trace`. */
 export const RunTrace = z.object({
   config: z.object({
@@ -94,6 +114,10 @@ export const RunTrace = z.object({
   specs_read: z.array(z.string()),
   /** Skills injected into the prompt (enabled + linked), at the version used. */
   skills_used: z.array(SkillUsed).default([]),
+  /** Project documents requested for this run (absent on traces before SPEC-01). */
+  project_context: z.array(ProjectContextEntry).optional(),
+  /** Tokens of project-document text injected into the prompt. */
+  project_context_tokens: z.number().int().nonnegative().optional(),
   log: z.array(RunLogLine),
 });
 export type RunTrace = z.infer<typeof RunTrace>;

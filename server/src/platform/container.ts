@@ -39,6 +39,9 @@ import { IntentRepository } from '../modules/intent/repository.js';
 import { IntentService } from '../modules/intent/service.js';
 import { SmartDiffService } from '../modules/smart-diff/service.js';
 import { BlastRadiusService } from '../modules/blast-radius/service.js';
+import type { ProjectContextResolver } from '../modules/project-context/types.js';
+import { ProjectContextRepository } from '../modules/project-context/repository.js';
+import { ProjectContextService } from '../modules/project-context/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -65,6 +68,8 @@ export interface ContainerOverrides {
   fetcher?: RemoteFetcher;
   /** PR-intent resolver the review executor calls — tests inject a fake. */
   intent?: IntentResolver;
+  /** Project-context resolver the review executor calls — tests inject a fake. */
+  projectContext?: ProjectContextResolver;
 }
 
 export class Container {
@@ -94,6 +99,7 @@ export class Container {
   private _intent?: IntentService;
   private _smartDiff?: SmartDiffService;
   private _blastRadius?: BlastRadiusService;
+  private _projectContext?: ProjectContextService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -178,6 +184,26 @@ export class Container {
       github: () => this.github(),
     });
     return this._blastRadius;
+  }
+
+  /**
+   * What the review executor asks for a run's project documents. Override-first
+   * like `intent`; otherwise the one real service.
+   */
+  get projectContext(): ProjectContextResolver {
+    return this.overrides.projectContext ?? this.projectContextService;
+  }
+
+  /** The project-context service: lazy, cached, narrow deps (clone path resolved at use time, no LLM). */
+  get projectContextService(): ProjectContextService {
+    this._projectContext ??= new ProjectContextService({
+      repo: new ProjectContextRepository(this.db),
+      repoReads: this.reviewRepo,
+      clonePathFor: (repo) => this.git.clonePathFor(repo),
+      tokenizer: this.tokenizer,
+      globs: this.config.projectDocGlobs,
+    });
+    return this._projectContext;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

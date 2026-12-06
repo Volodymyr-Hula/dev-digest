@@ -36,6 +36,10 @@ const EnvSchema = z.object({
   API_ALLOWED_HOSTS: z.string().optional(),
   WEB_PORT: z.coerce.number().int().default(13000),
   DEVDIGEST_CLONE_DIR: z.string().optional(),
+  // Project context (SPEC-01): `;`-separated repo-relative globs of Markdown
+  // docs that agents and skills may attach. Unset/empty → DEFAULT_PROJECT_DOC_GLOBS.
+  // `;` (not `,`) because the default glob itself contains `{a,b}` alternation.
+  PROJECT_DOCS_GLOBS: z.string().optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   // `.env` (and .env.example) ship `LOG_LEVEL=` empty; an empty string is not a
   // valid enum member, so coerce '' → undefined to fall through to the default.
@@ -75,7 +79,31 @@ export type AppConfig = {
    * EXACTLY like the ripgrep-only baseline.
    */
   repoIntelEnabled: boolean;
+  /** Repo-relative globs of project docs that may be attached (SPEC-01, C-07). */
+  projectDocGlobs: string[];
 };
+
+export const DEFAULT_PROJECT_DOC_GLOBS = ['**/{specs,docs,insights}/**/*.md'];
+
+/**
+ * Parses PROJECT_DOCS_GLOBS. A glob that is absolute or holds a `..` segment
+ * could reach outside the clone, so it fails boot instead of being skipped.
+ */
+export function parseProjectDocGlobs(raw: string | undefined): string[] {
+  const globs = (raw ?? '')
+    .split(';')
+    .map((g) => g.trim())
+    .filter((g) => g.length > 0);
+  for (const g of globs) {
+    if (isAbsolute(g) || g.startsWith('/') || g.startsWith('\\') || /^[A-Za-z]:/.test(g)) {
+      throw new Error(`PROJECT_DOCS_GLOBS: absolute glob not allowed: ${g}`);
+    }
+    if (g.split(/[\\/]/).includes('..')) {
+      throw new Error(`PROJECT_DOCS_GLOBS: '..' not allowed in glob: ${g}`);
+    }
+  }
+  return globs.length > 0 ? globs : [...DEFAULT_PROJECT_DOC_GLOBS];
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = EnvSchema.parse(env);
@@ -104,5 +132,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webOrigin: `http://localhost:${parsed.WEB_PORT}`,
     embeddingsEnabled: parsed.EMBEDDINGS_ENABLED === 'true',
     repoIntelEnabled: parsed.REPO_INTEL_ENABLED !== 'false',
+    projectDocGlobs: parseProjectDocGlobs(parsed.PROJECT_DOCS_GLOBS),
   };
 }

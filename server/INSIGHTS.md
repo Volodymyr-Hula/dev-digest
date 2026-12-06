@@ -11,6 +11,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **For an AC that demands 400 on bad request content, keep the route schema loose and throw an `AppError(…, 400)` from the service** — every ZodError from a route schema becomes `422 validation_error` in `app.ts`, so `.max(50)` / a refine on the route answers 422. Evidence: `src/app.ts` error handler; `src/modules/project-context/routes.ts` + `service.ts` (AC-040, AC-010). (2026-12-06)
+- **`pnpm typecheck` does not check `test/**`** — `tsconfig.json` `include` is `src/**/*.ts` + `vitest.d.ts`, so widening a port (e.g. `Tokenizer.head`) leaves inline test mocks compiling; they fail only at runtime if a test calls the new method. Evidence: `server/tsconfig.json:28`. (2026-12-06)
 - **Don't rely on `pr_files` order being GitHub's order** — the table has no order column and `getPrFiles` has no `ORDER BY`, so "original order" is heap insertion order. Evidence: `src/modules/reviews/repository.ts:39`. (2026-11-27)
 - **Give `agent_id = null` reviews their own bucket in any per-agent selection** — the seeded review has no `agent_id`/`run_id`, so a selector keyed on agent silently drops the seed findings. Evidence: `src/db/seed.ts` seeded review insert; `src/modules/smart-diff/helpers.ts` `selectLatestReviewPerAgent` (`r.agentId ?? null`). (2026-11-27)
 - **Before adding a module repository, check `container.reviewRepo`** — `ReviewRepository` already exposes `getPull(workspaceId, prId)`, `getPrFiles(prId)` and `reviewsForPull(prId)`; depend on them through a local narrow interface in `<module>/types.ts` (onion rule 5 forbids importing `reviews/repository.ts`). Evidence: `src/modules/reviews/repository.ts:31,39,64`; `src/modules/smart-diff/types.ts` `SmartDiffReads`. (2026-11-27)
@@ -35,6 +37,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-06 — project context (SPEC-01: `modules/project-context`, executor injection) → 400-vs-422 route schema rule; tests outside typecheck.
 - 2026-11-27 — Smart Diff (`modules/smart-diff`, `GET /pulls/:id/smart-diff`) → reuse `reviewRepo` via local interface, null-agent bucket, `pr_files` order, parse→422 trap, container spy.
 - 2026-11-27 — Intent Layer research + spec (`specs/intent-layer.md`) → model-router NUL byte; `linked_issue` is not a closing ref.
 - 2026-11-26 — depcruise config for own code → open question on repo wiring in skills/conventions routes.

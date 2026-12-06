@@ -22,7 +22,7 @@ The loop is sequential (`for … of chunks`, `run.ts:162`), one LLM call per chu
 
 ## Single-pass vs map-reduce
 
-Selection rules (`selectMode`): review-contract C6–C7. Why `auto` needs both a line threshold and more than one file: one huge file cannot be split by this engine (chunks are per file), so splitting would only add calls. Map-reduce trades more calls for a smaller prompt per call; each chunk gets the full shared context (skills, memory, specs, repo map, callers, PR description, PR intent) and only its own file diff.
+Selection rules (`selectMode`): review-contract C6–C7. Why `auto` needs both a line threshold and more than one file: one huge file cannot be split by this engine (chunks are per file), so splitting would only add calls. Map-reduce trades more calls for a smaller prompt per call; each chunk gets the full shared context (skills, memory, project documents, repo map, callers, PR description, PR intent) and only its own file diff.
 
 Trace nuance: `assembly` in the outcome is the single call's assembly in single-pass, but the whole-diff assembly in map-reduce (`run.ts:142`, `:173`); `chunks` lists the per-call labels (`'all files'` or file paths).
 
@@ -34,7 +34,7 @@ Trace nuance: `assembly` in the outcome is the single call's assembly in single-
 - Fencing beats escaping. `wrapUntrusted` neutralises a literal closing tag inside the content, so a PR cannot close its own fence.
 - Skills and memory stay unwrapped because they are treated as curated. Sanitising community skills is the caller's job.
 - **PR intent** (`ReviewInput.intent`, `PromptParts.intent`): the caller (the server's intent module) renders why the PR exists (class, confidence, summary, scope, sources, linked-doc excerpts) into one string. `assemblePrompt` emits it as a `## PR intent` section right after `## PR description`, as a trusted `INTENT_PREAMBLE` line followed by `wrapUntrusted('pr-intent', …)` of the text truncated to `MAX_INTENT_CHARS` (8000). The content is untrusted because it is built from PR, issue and doc text, so it is fenced like the description. An empty or whitespace-only value omits the section and leaves the prompt unchanged. The wrapped block is also stored as `PromptAssembly.intent` (null when absent) for the run trace (`prompt.ts`; `PromptAssembly` in `server/src/vendor/shared/contracts/trace.ts:39`, field `:52`). The preamble and `INJECTION_GUARD` say intent only frames the review and never reduces what is reported.
-- Exact layout, order, wrapping and truncation: [../specs/prompt-and-structured-output.md](../specs/prompt-and-structured-output.md) P1–P9.
+- Exact layout, order, wrapping and truncation: [../specs/prompt-and-structured-output.md](../specs/prompt-and-structured-output.md) P1–P10.
 
 Prompt text conventions (severity rubric, verdict mapping) are authored outside this package: [../../docs/agent-prompts/README.md](../../docs/agent-prompts/README.md).
 

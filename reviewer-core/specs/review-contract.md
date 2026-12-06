@@ -19,7 +19,7 @@ Pinned by `test/run.test.ts`, `test/to-review.test.ts`, `test/prompt.test.ts`. *
 
 ## `ReviewInput` (`run.ts:44`)
 
-Required: `systemPrompt`, `model`, `diff`, `llm`. Optional: `strategy` (default `'auto'`), `skills`, `memory`, `specs`, `callers`, `repoMap`, `prDescription`, `task`, `maxRetries` (default 2), `mapThresholdLines` (default 400), `sessionId`, `onEvent`, `checkCancelled`.
+Required: `systemPrompt`, `model`, `diff`, `llm`. Optional: `strategy` (default `'auto'`), `skills`, `memory`, `specs` (`PromptDoc[]` = `{ path, content }[]`, see prompt spec P10), `callers`, `repoMap`, `prDescription`, `task`, `maxRetries` (default 2), `mapThresholdLines` (default 400), `sessionId`, `onEvent`, `checkCancelled`.
 
 - C3. `sessionId`, when set, is on **every** `completeStructured` call; omitted otherwise (`run.ts:180`). Test: `run.test.ts:107-136`.
 - C4. `checkCancelled` is called before each chunk's LLM call; if it throws, the error propagates unchanged and no call is made (`run.ts:164`). Test: `run.test.ts:91-105`.

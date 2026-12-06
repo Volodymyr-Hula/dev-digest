@@ -7,11 +7,13 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
+- **Give a new child under `RunTraceDrawer/_components/` its own `styles.ts`; don't copy a sibling's `import { s } from "../../styles"`** — `TraceBody` climbs out of its folder but is baselined, so the copy looks fine yet depcruise reports the new file as a fresh `no-climb-out-of-component-folder` error. Evidence: `RunTraceDrawer/_components/SpecsRead/styles.ts`; `.dependency-cruiser-known-violations.json` (TraceBody row). (2026-12-06)
 - **Don't size an auto-growing `<textarea rows={n}>` inside a `display:flex` row that has `maxHeight` — give it an explicit `height` and `alignItems:"flex-start"`** — the default `align-items: stretch` stretches the textarea to the clamped box height (520px), so with `overflowY:hidden` every line past ~25 was silently cut off while the line-number gutter kept counting. Evidence: `src/app/skills/[id]/_components/SkillEditor/_components/ConfigTab/_components/BodyEditor/styles.ts` `textareaHeight`; imported 504-line skill showed only 25 lines. (2026-11-24)
 - **Don't pair `borderColor`/`borderWidth` with `borderLeft*` in an inline style that changes on rerender — use the four per-side longhands** — `borderColor`/`borderWidth` are shorthands too; React logs `Updating a style property during rerender (borderColor) when a conflicting property is set (borderLeftColor)` once the value toggles (e.g. on focus). Evidence: `src/components/finding-card/styles.ts:5-16`. (2026-11-20)
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Name a `@devdigest/ui` `Checkbox` through its `label` slot (visually hidden span), and add your own Escape handler to `Drawer`** — `kit/Checkbox.tsx` takes no `aria-label`, and `kit/Drawer.tsx` has no keydown handling. Evidence: `src/vendor/ui/kit/Checkbox.tsx:12-44`, `src/vendor/ui/kit/Drawer.tsx`; `src/components/project-docs-picker/_components/{DocRow,DocPreviewDrawer}`. (2026-12-06)
 - **Don't `toast.error` a failed mutation in a component — the global `MutationCache.onError` already toasts every mutation error** (`src/lib/providers.tsx:41`). A local toast shows the message twice. In a `catch`, only handle what the global toast can't: field errors (409 → name field), keeping a form/editor open (return a success flag). A `catch` with no toast is not "swallowing" the error. Evidence: duplicate toasts removed in `190aab1`. (2026-11-24)
 - **Pass `retryLabel={t(…)}` whenever you give `ErrorState` an `onRetry`** — the design-system default is a hard-coded English "Retry" (`src/vendor/ui/primitives/ErrorState.tsx`), so a page that must take all its text from `messages/en/*.json` leaks an untranslated string otherwise. Pages written before the prop existed still use the default. (2026-11-24)
 
@@ -30,6 +32,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-06 — project-context review fixes (SpecsRead own styles) → sibling-baseline climb trap.
+- 2026-12-06 — project context picker + Context tabs + trace Specs read → Checkbox naming / Drawer Escape.
 - 2026-11-27 — Smart Diff (groups, finding dots, inline FindingCard, FindingCard moved to `src/components/finding-card`) → MISSING_MESSAGE in shared components; depcruise baseline after a move.
 - 2026-11-24 — pr-self-review fixes (SkillCard move, userEvent tests, modal errors) → global mutation toast rule.
 - 2026-11-24 — conventions page states, evidence links, multi-skill modal, trace skills row → `ErrorState` `retryLabel`.

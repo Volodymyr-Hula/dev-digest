@@ -1,0 +1,71 @@
+{
+  "picker": {
+    "attachedCount": "{attached} of {total} attached",
+    "attachedOnly": "{attached} attached",
+    "filterPlaceholder": "Filter documents…",
+    "listLabel": "Project documents",
+    "loading": "Loading documents…",
+    "loadErrorTitle": "Couldn’t load project documents",
+    "loadErrorBody": "The document list could not be loaded.",
+    "noRepo": {
+      "title": "No repository selected",
+      "body": "Project documents come from the active repository’s clone. Pick a repository to list its documents."
+    },
+    "notCloned": {
+      "title": "Repository not cloned yet",
+      "body": "Project documents come from the active repository’s clone. Clone or sync the repository to list its documents."
+    },
+    "noDocs": {
+      "title": "No project documents found",
+      "body": "No Markdown file in the active repository matches the configured search globs: {globs}."
+    },
+    "noMatches": "No documents match “{query}”.",
+    "attachedHeading": "Attached paths",
+    "truncatedList": "Only the first documents are listed. Use the filter to narrow the list."
+  },
+  "row": {
+    "attach": "Attach {path}",
+    "preview": "Preview",
+    "previewLabel": "Preview {path}",
+    "tokens": "≈ {count, number} tokens",
+    "type": {
+      "specs": "specs",
+      "docs": "docs",
+      "insights": "insights",
+      "other": "other"
+    },
+    "notFound": "not found",
+    "notFoundHint": "This path is not among the active repository’s documents. Uncheck it to detach.",
+    "dragHandle": "Drag to reorder {path}",
+    "moveUp": "Move up {path}",
+    "moveDown": "Move down {path}",
+    "noteTruncated": "truncated",
+    "noteSkipped": "skipped (over budget)"
+  },
+  "drawer": {
+    "subtitle": "{type} · ≈ {tokens, number} tokens",
+    "loading": "Loading document…",
+    "errorTitle": "Couldn’t load this document",
+    "errorBody": "The document could not be read."
+  },
+  "agent": {
+    "title": "Project context",
+    "hint": "Order matters — earlier docs appear earlier in the assembled ## Project context block. Toggle to attach.",
+    "loadErrorTitle": "Couldn’t load this agent’s context",
+    "loadErrorBody": "The attached documents could not be loaded.",
+    "fromSkills": "From skills",
+    "fromSkillsHint": "Inherited from linked skills — read-only.",
+    "viaSkills": "via {names}",
+    "totalTokens": "≈ {count, number} tokens",
+    "totalLabel": "Estimated tokens injected into the next run",
+    "untrustedNote": "Injected as an untrusted block (## Project context) into every run.",
+    "budgetWarning": "Over the {limit, number}-token budget. These documents would be skipped: {paths}"
+  },
+  "skill": {
+    "title": "Project context to use",
+    "hint": "Any agent using this skill inherits these documents.",
+    "serializesAs": "Serializes as",
+    "loadErrorTitle": "Couldn’t load this skill’s context",
+    "loadErrorBody": "The attached documents could not be loaded."
+  }
+}

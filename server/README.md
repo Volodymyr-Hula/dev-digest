@@ -60,6 +60,7 @@ flowchart TB
     agents["agents<br/>/agents · /agents/:id · /agents/:id/skills"]
     skills["skills<br/>/skills · /skills/:id · /skills/tags · /skills/:id/versions(/:v/activate)<br/>/skills/import/preview"]
     conventions["conventions<br/>/repos/:id/conventions(/scan|/attach) · /conventions/:id"]
+    projectContext["project-context<br/>/repos/:id/project-docs(/content) · /agents/:id/context · /skills/:id/context"]
   end
   subgraph Intel["Repo intelligence"]
     repoIntel["repo-intel<br/>/repos/:id/index-state · /resync"]
@@ -83,6 +84,7 @@ flowchart TB
 | `GITHUB_TOKEN` | — | optional; PAT with repo scope (`GITHUB_PAT` accepted as a fallback) |
 | `EMBEDDINGS_ENABLED` | `false` | memory/RAG embeddings (OpenAI); off → **zero** OpenAI calls |
 | `REPO_INTEL_ENABLED` | `true` | repo skeleton + callers in the prompt; `false` → ripgrep-only |
+| `PROJECT_DOCS_GLOBS` | `**/{specs,docs,insights}/**/*.md` | `;`-separated repo-relative globs of Markdown docs agents/skills may attach (project context). Supported: `**`, `*`, `?`, one level of `{a,b}`; anything else is literal. Absolute or `..` globs fail boot. Limits: 1000 listed docs, 50 attached per agent/skill, 8000 tokens per doc, 20000 per prompt (repeated per map-reduce chunk) |
 | `DEVDIGEST_CLONE_DIR` | `./clones` | imported-repo checkouts (git-ignored) |
 | `LOG_LEVEL` | `info` (`silent` in test) | pino level |
 | `NODE_ENV` | `development` | `test` → silent logs + global rate-limit disabled |

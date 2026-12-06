@@ -57,3 +57,22 @@ export const skillVersions = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.skillId, t.version] }) }),
 );
+
+/**
+ * Project documents attached to a skill (SPEC-01, C-08), in prompt order.
+ * Not part of `skill_versions`: attaching a doc does not bump the version.
+ */
+export const skillContextDocs = pgTable(
+  'skill_context_docs',
+  {
+    skillId: uuid('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    path: text('path').notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.skillId, t.path] }),
+    positionUq: uniqueIndex('skill_context_docs_position_uq').on(t.skillId, t.position),
+  }),
+);

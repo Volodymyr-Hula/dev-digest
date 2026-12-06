@@ -176,6 +176,51 @@ describe('AI contracts parse fixtures', () => {
   });
 });
 
+describe('RunTrace project_context (SPEC-01, C-06, AC-086)', () => {
+  const base = {
+    config: { agent: 'A', model: 'm', source: 'local' },
+    stats: { duration_ms: 1, tokens_in: 1, tokens_out: 1, cost_usd: 0, findings: 0, grounding: '0/0 passed' },
+    prompt_assembly: { system: 's', user: 'u' },
+    tool_calls: [],
+    raw_output: '{}',
+    memory_pulled: [],
+    specs_read: [],
+    log: [],
+  };
+
+  it('parses a trace stored before project context existed, leaving the fields absent', () => {
+    const trace = RunTrace.parse(base);
+    expect(trace.project_context).toBeUndefined();
+    expect(trace.project_context_tokens).toBeUndefined();
+  });
+
+  it('parses entries carrying every status, both source kinds and an optional reason', () => {
+    const statuses = ['included', 'truncated', 'missing', 'unreadable', 'skipped_budget'] as const;
+    const trace = RunTrace.parse({
+      ...base,
+      project_context: statuses.map((status, i) => ({
+        path: `docs/${status}.md`,
+        sources: i % 2 === 0 ? [{ kind: 'agent' }] : [{ kind: 'agent' }, { kind: 'skill', id: 's1', name: 'sec' }],
+        tokens: status === 'included' || status === 'truncated' ? 100 : 0,
+        status,
+        ...(status === 'unreadable' ? { reason: 'not_utf8' } : {}),
+      })),
+      project_context_tokens: 200,
+    });
+    expect(trace.project_context!.map((e) => e.status)).toEqual([...statuses]);
+    expect(trace.project_context![3]!.reason).toBe('not_utf8');
+    expect(trace.project_context![1]!.sources[1]).toEqual({ kind: 'skill', id: 's1', name: 'sec' });
+    expect(trace.project_context_tokens).toBe(200);
+  });
+
+  it('rejects an unknown status and a negative token count', () => {
+    const entry = { path: 'docs/a.md', sources: [{ kind: 'agent' }], tokens: 1, status: 'included' };
+    expect(RunTrace.safeParse({ ...base, project_context: [{ ...entry, status: 'weird' }] }).success).toBe(false);
+    expect(RunTrace.safeParse({ ...base, project_context: [{ ...entry, tokens: -1 }] }).success).toBe(false);
+    expect(RunTrace.safeParse({ ...base, project_context: [{ ...entry, sources: [{ kind: 'skill' }] }] }).success).toBe(false);
+  });
+});
+
 describe('BlastRadius additive fields + PriorPrsResponse (blast-radius FR-001, FR-003)', () => {
   // Shape persisted before the additive fields existed: must keep parsing so stored PrBriefs stay valid.
   const legacyBlast = {

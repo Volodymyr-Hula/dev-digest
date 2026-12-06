@@ -120,6 +120,13 @@
       "when": 1795786981021,
       "tag": "0016_wild_taskmaster",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796562460927,
+      "tag": "0017_glorious_ronan",
+      "breakpoints": true
     }
   ]
 }
