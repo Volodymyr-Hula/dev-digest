@@ -1,9 +1,10 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FindingRecord, PrReviewComment } from "@devdigest/shared";
 import { IntlWrapper } from "@/test/intl";
 import { finding } from "@/test/findings";
+import { mockScrollIntoView, type ScrollMock } from "@/test/scroll";
 import type { PrFile } from "@/lib/types";
 import type { DiffCommentApi } from "../comments";
 import type { DiffFindingApi } from "../findings";
@@ -261,5 +262,113 @@ describe("FileCard — auto-expand is unchanged (FR-020)", () => {
 
     renderFile(big(250));
     expect(screen.queryByText("const marker = 1;")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Navigation target from the PR Brief (spec: specs/pr-brief.md AC-032..AC-034, AC-037, AC-038, EC-06,
+ * EC-12). jsdom has no layout and no `scrollIntoView`, so the prototype method is mocked and the test
+ * asserts which element it was called on.
+ */
+describe("FileCard — navigation target", () => {
+  let scroll: ScrollMock;
+  beforeEach(() => {
+    scroll = mockScrollIntoView();
+  });
+  afterEach(() => scroll.restore());
+
+  const bigPatch = (n: number) => `@@ -0,0 +1,${n} @@\n` + Array.from({ length: n }, (_, i) => `+line number ${i + 1}`).join("\n");
+  const BIG: PrFile = { path: "src/big.ts", additions: 250, deletions: 0, patch: bigPatch(250) };
+
+  function renderTarget(file: PrFile, target?: { line: number | null }) {
+    const ui = (t?: { line: number | null }) => (
+      <IntlWrapper>
+        <FileCard file={file} target={t} />
+      </IntlWrapper>
+    );
+    const view = render(ui(target));
+    return { ...view, rerenderTarget: (t?: { line: number | null }) => view.rerender(ui(t)) };
+  }
+
+  it("a rendered target line is scrolled into view and marked; no other line is, and no notice shows", () => {
+    renderTarget(CONFIG, { line: 12 });
+
+    const marked = document.querySelectorAll("[data-target-line]");
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toHaveAttribute("data-target-line", "12");
+    expect(marked[0]).toHaveTextContent("stripeKey: 'sk_live_x',");
+    expect(marked[0]).not.toHaveTextContent("// limiter");
+
+    expect(scroll.scrolled).toEqual([marked[0]]);
+    expect(screen.queryByTestId("target-notice")).not.toBeInTheDocument();
+  });
+
+  it("the target is a line of the NEW file: a context/added row with that number is marked, a deleted row is not", () => {
+    renderTarget(CONFIG, { line: 11 });
+
+    const marked = document.querySelector("[data-target-line]")!;
+    expect(marked).toHaveTextContent("// limiter");
+    expect(marked).not.toHaveTextContent("old: true,");
+    expect(document.querySelectorAll("[data-target-line]")).toHaveLength(1);
+  });
+
+  it("a target line that is not in any hunk scrolls the file header, marks nothing and shows 'Line 999 is not in the diff — showing file'", () => {
+    renderTarget(CONFIG, { line: 999 });
+
+    expect(document.querySelector("[data-target-line]")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Line 999 is not in the diff — showing file");
+    expect(scroll.scrolled).toHaveLength(1);
+    // the scrolled element is the card header: it holds the file path
+    expect(scroll.scrolled[0]).toHaveTextContent("src/config.ts");
+    expect(scroll.scrolled[0]).not.toContainElement(screen.getByText("// limiter"));
+  });
+
+  it("a file-only target (no line) scrolls the header without a notice or a marker", () => {
+    renderTarget(CONFIG, { line: null });
+
+    expect(scroll.scrolled).toHaveLength(1);
+    expect(scroll.scrolled[0]).toHaveTextContent("src/config.ts");
+    expect(document.querySelector("[data-target-line]")).toBeNull();
+    expect(screen.queryByTestId("target-notice")).not.toBeInTheDocument();
+  });
+
+  it("without a target nothing scrolls, nothing is marked and no notice shows", () => {
+    renderTarget(CONFIG);
+    expect(scroll.scrolled).toEqual([]);
+    expect(document.querySelector("[data-target-line]")).toBeNull();
+    expect(screen.queryByTestId("target-notice")).not.toBeInTheDocument();
+  });
+
+  it("a 250-line file that starts collapsed opens for its target, and the target line is scrolled to and marked", () => {
+    renderTarget(BIG, { line: 240 });
+
+    const marked = document.querySelector("[data-target-line]")!;
+    expect(marked).toHaveAttribute("data-target-line", "240");
+    expect(marked).toHaveTextContent("line number 240");
+    expect(scroll.scrolled).toEqual([marked]);
+  });
+
+  it("a collapsed file whose target arrives after mount (URL change) opens and scrolls once; the same target again does not re-scroll", () => {
+    const { rerenderTarget } = renderTarget(BIG);
+    expect(screen.queryByText("line number 5")).not.toBeInTheDocument();
+    expect(scroll.scrolled).toEqual([]);
+
+    rerenderTarget({ line: 5 });
+    expect(screen.getByText("line number 5")).toBeInTheDocument();
+    expect(scroll.scrolled).toHaveLength(1);
+    expect(scroll.scrolled[0]).toBe(document.querySelector("[data-target-line]"));
+
+    rerenderTarget({ line: 5 });
+    expect(scroll.scrolled).toHaveLength(1);
+
+    // a different line is a new target
+    rerenderTarget({ line: 7 });
+    expect(scroll.scrolled).toHaveLength(2);
+    expect(document.querySelector("[data-target-line]")).toHaveAttribute("data-target-line", "7");
+  });
+
+  it("an untargeted 250-line file stays collapsed", () => {
+    renderTarget(BIG);
+    expect(screen.queryByText("line number 1")).not.toBeInTheDocument();
   });
 });
