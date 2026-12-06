@@ -42,6 +42,8 @@ import { BlastRadiusService } from '../modules/blast-radius/service.js';
 import type { ProjectContextResolver } from '../modules/project-context/types.js';
 import { ProjectContextRepository } from '../modules/project-context/repository.js';
 import { ProjectContextService } from '../modules/project-context/service.js';
+import { OnboardingRepository } from '../modules/onboarding/repository.js';
+import { OnboardingService } from '../modules/onboarding/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -100,6 +102,7 @@ export class Container {
   private _smartDiff?: SmartDiffService;
   private _blastRadius?: BlastRadiusService;
   private _projectContext?: ProjectContextService;
+  private _onboarding?: OnboardingService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -204,6 +207,32 @@ export class Container {
       globs: this.config.projectDocGlobs,
     });
     return this._projectContext;
+  }
+
+  /** The onboarding-tour service: lazy, cached, narrow deps (adapters and LLM resolved at use time). */
+  get onboardingService(): OnboardingService {
+    this._onboarding ??= new OnboardingService({
+      repo: new OnboardingRepository(this.db),
+      repoIntel: {
+        getIndexState: (id) => this.repoIntel.getIndexState(id),
+        getTopFilesByRank: (id, n, opts) => this.repoIntel.getTopFilesByRank(id, n, opts),
+        getCriticalPaths: (id) => this.repoIntel.getCriticalPaths(id),
+        getFileRank: (id, paths) => this.repoIntel.getFileRank(id, paths),
+      },
+      projectDocs: {
+        list: (ws, id) => this.projectContextService.list(ws, id),
+        content: (ws, id, path) => this.projectContextService.content(ws, id, path),
+      },
+      clonePathFor: (repo) => this.git.clonePathFor(repo),
+      tokenizer: {
+        count: (text) => this.tokenizer.count(text),
+        head: (text, max) => this.tokenizer.head(text, max),
+      },
+      llm: (provider) => this.llm(provider),
+      resolveModel: (workspaceId) => this.resolveFeatureModel(workspaceId, 'onboarding'),
+      jobs: this.jobs,
+    });
+    return this._onboarding;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

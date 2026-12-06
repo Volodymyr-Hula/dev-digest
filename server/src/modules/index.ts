@@ -13,6 +13,7 @@ import intent from './intent/routes.js';
 import smartDiff from './smart-diff/routes.js';
 import blastRadius from './blast-radius/routes.js';
 import projectContext from './project-context/routes.js';
+import onboarding from './onboarding/routes.js';
 
 /**
  * Module registry. Each feature module is a Fastify plugin in
@@ -42,4 +43,5 @@ export const modules: Record<string, FastifyPluginAsync> = {
   smartDiff,
   blastRadius,
   projectContext,
+  onboarding,
 };

@@ -12,3 +12,4 @@ export * from "./intent";
 export * from "./smart-diff";
 export * from "./blast-radius";
 export * from "./project-context";
+export * from "./onboarding";

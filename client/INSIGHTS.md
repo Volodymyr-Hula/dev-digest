@@ -13,12 +13,16 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **From a route `_components/X/` folder, import the route's `constants.ts`/`helpers.ts` through the alias (`@/app/repos/[repoId]/onboarding-tour/constants`), not `../../constants`** — the relative form trips depcruise `no-climb-out-of-component-folder`; the bracketed alias resolves in tsc, vitest and depcruise. Evidence: `src/app/repos/[repoId]/onboarding-tour/_components/*`; `client/.dependency-cruiser.cjs` climbOut rule. (2026-12-06)
 - **Name a `@devdigest/ui` `Checkbox` through its `label` slot (visually hidden span), and add your own Escape handler to `Drawer`** — `kit/Checkbox.tsx` takes no `aria-label`, and `kit/Drawer.tsx` has no keydown handling. Evidence: `src/vendor/ui/kit/Checkbox.tsx:12-44`, `src/vendor/ui/kit/Drawer.tsx`; `src/components/project-docs-picker/_components/{DocRow,DocPreviewDrawer}`. (2026-12-06)
 - **Don't `toast.error` a failed mutation in a component — the global `MutationCache.onError` already toasts every mutation error** (`src/lib/providers.tsx:41`). A local toast shows the message twice. In a `catch`, only handle what the global toast can't: field errors (409 → name field), keeping a form/editor open (return a success flag). A `catch` with no toast is not "swallowing" the error. Evidence: duplicate toasts removed in `190aab1`. (2026-11-24)
 - **Pass `retryLabel={t(…)}` whenever you give `ErrorState` an `onRetry`** — the design-system default is a hard-coded English "Retry" (`src/vendor/ui/primitives/ErrorState.tsx`), so a page that must take all its text from `messages/en/*.json` leaks an untranslated string otherwise. Pages written before the prop existed still use the default. (2026-11-24)
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
+- **Assign the `navigator.clipboard` mock AFTER `userEvent.setup()`** — `setup()` installs its own clipboard stub, so a mock defined earlier sees 0 `writeText` calls. Evidence: `onboarding-tour/_components/RunSteps/RunSteps.test.tsx`. (2026-12-06)
+- **Under vitest fake timers use `fireEvent` inside `act(async …)` + `vi.advanceTimersByTimeAsync`, not `userEvent.click`** — RTL's async wrapper awaits a faked `setTimeout`, so the click hangs (`Test timed out in 5000ms`); settle react-query with `advanceTimersByTimeAsync(50)`, not 0. Evidence: `RunSteps.test.tsx`, `OnboardingTourView.test.tsx` poll test. (2026-12-06)
+- **Don't wrap `MermaidDiagram` in a `role="img"` element — pass `labelledBy`** — `MermaidDiagram` returns `null` for an invalid diagram, so an outer wrapper leaves an empty image in the a11y tree. Evidence: `src/components/mermaid-diagram/MermaidDiagram.tsx` `labelledBy` prop; `ArchitectureSection.test.tsx` AC-042 cases. (2026-12-06)
 - **Use `!` on indexed values in client tests (`items[0]!`)** — `tsconfig` has `noUncheckedIndexedAccess`, so vitest passes but `pnpm typecheck` fails with `TS2532: Object is possibly 'undefined'`. Evidence: `BlastGraph/helpers.test.ts(33,12)` first typecheck run. (2026-12-01)
 - **Query a `SectionLabel` block by its section `aria-label` (`getByRole('region', { name })`), not by heading** — `SectionLabel` renders no heading element and CSS-uppercases the text (`src/vendor/ui/primitives/SectionLabel.tsx:22`), so `getByRole('heading')` finds nothing. Evidence: `BlastRadiusPanel.test.tsx` first run `Unable to find role="heading" with name 'Blast radius'`. (2026-12-01)
 
@@ -32,6 +36,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-06 — onboarding tour page (SPEC-02) → route-constants alias, clipboard mock order, fake-timer clicks, MermaidDiagram a11y wrapper.
 - 2026-12-06 — project-context review fixes (SpecsRead own styles) → sibling-baseline climb trap.
 - 2026-12-06 — project context picker + Context tabs + trace Specs read → Checkbox naming / Drawer Escape.
 - 2026-11-27 — Smart Diff (groups, finding dots, inline FindingCard, FindingCard moved to `src/components/finding-card`) → MISSING_MESSAGE in shared components; depcruise baseline after a move.

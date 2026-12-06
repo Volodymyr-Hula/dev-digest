@@ -10,7 +10,8 @@ import {
   PriorPrsResponse,
   SmartDiff,
   Conformance,
-  Onboarding,
+  OnboardingTour,
+  OnboardingResponse,
   EvalRun,
   MemoryItem,
   RunTrace,
@@ -122,18 +123,92 @@ describe('AI contracts parse fixtures', () => {
     expect(d.groups[0]!.role).toBe('core');
   });
 
-  it('Conformance / Onboarding / EvalRun / MemoryItem', () => {
+  it('OnboardingTour / OnboardingResponse (SPEC-02 C-01, C-03)', () => {
+    const tour = {
+      architecture: { summary: 'A small API.', diagram: 'flowchart LR\n  A --> B' },
+      critical_paths: [{ path: 'src/a.ts', reason: 'entry point' }],
+      run_steps: [{ command: 'pnpm dev', source_path: 'package.json' }],
+      reading_path: [{ path: 'src/b.ts', reason: 'next' }],
+      first_tasks: [{ title: 'Fix a TODO', why: 'small', paths: ['src/a.ts'] }],
+      meta: {
+        indexed_sha: 'deadbeef',
+        files_indexed: 12,
+        index_status: 'full',
+        model: 'm',
+        generated_at: '2026-12-06T12:00:00.000Z',
+        setup_sources: ['package.json'],
+      },
+    };
+    expect(OnboardingTour.parse(tour).critical_paths[0]!.path).toBe('src/a.ts');
+    // placeholder sha and no diagram are valid
+    expect(() =>
+      OnboardingTour.parse({
+        ...tour,
+        architecture: { summary: '', diagram: null },
+        meta: { ...tour.meta, indexed_sha: null },
+      }),
+    ).not.toThrow();
+
+    const response = {
+      tour,
+      generation: {
+        status: 'failed',
+        error_code: 'llm_failed',
+        error: 'Model call failed: x',
+        started_at: '2026-12-06T12:00:00.000Z',
+        finished_at: null,
+      },
+      index: { last_indexed_sha: null, files_indexed: 0, status: 'degraded' },
+    };
+    expect(OnboardingResponse.parse(response).generation!.error_code).toBe('llm_failed');
+    expect(() => OnboardingResponse.parse({ tour: null, generation: null, index: response.index })).not.toThrow();
+
+    // the removed pre-SPEC-02 shape is not a tour
+    expect(OnboardingTour.safeParse({ sections: [{ kind: 'architecture', title: 'T', body: 'b', links: [] }] }).success).toBe(false);
+  });
+
+  it('OnboardingTour rejects over-limit content (C-03 limits)', () => {
+    const base = {
+      architecture: { summary: 's', diagram: null },
+      critical_paths: [],
+      run_steps: [],
+      reading_path: [],
+      first_tasks: [],
+      meta: {
+        indexed_sha: null,
+        files_indexed: 0,
+        index_status: 'full',
+        model: 'm',
+        generated_at: 'x',
+        setup_sources: [],
+      },
+    };
+    const item = (i: number) => ({ path: `f${i}.ts`, reason: 'r' });
+    const task = (paths: string[]) => ({ title: 't', why: 'w', paths });
+    const bad = (over: object) => OnboardingTour.safeParse({ ...base, ...over }).success;
+
+    expect(bad({})).toBe(true);
+    expect(bad({ architecture: { summary: 's'.repeat(1500), diagram: null } })).toBe(true);
+    expect(bad({ architecture: { summary: 's'.repeat(1501), diagram: null } })).toBe(false);
+    expect(bad({ critical_paths: [{ path: 'a.ts', reason: 'r'.repeat(161) }] })).toBe(false);
+    expect(bad({ critical_paths: Array.from({ length: 8 }, (_, i) => item(i)) })).toBe(true);
+    expect(bad({ critical_paths: Array.from({ length: 9 }, (_, i) => item(i)) })).toBe(false);
+    expect(bad({ reading_path: Array.from({ length: 11 }, (_, i) => item(i)) })).toBe(false);
+    expect(bad({ run_steps: Array.from({ length: 13 }, () => ({ command: 'c', source_path: 'p' })) })).toBe(false);
+    expect(bad({ first_tasks: Array.from({ length: 6 }, () => task(['a.ts'])) })).toBe(false);
+    expect(bad({ first_tasks: [task([])] })).toBe(false);
+    expect(bad({ first_tasks: [task(['a', 'b', 'c', 'd'])] })).toBe(false);
+    expect(bad({ first_tasks: [{ title: 't'.repeat(81), why: 'w', paths: ['a'] }] })).toBe(false);
+    expect(bad({ meta: { ...base.meta, index_status: 'weird' } })).toBe(false);
+  });
+
+  it('Conformance / EvalRun / MemoryItem', () => {
     expect(() =>
       Conformance.parse({
         spec_id: 's1',
         spec_title: 'Spec',
         items: [{ requirement: 'r', status: 'implemented' }],
         completeness_pct: 80,
-      }),
-    ).not.toThrow();
-    expect(() =>
-      Onboarding.parse({
-        sections: [{ kind: 'architecture', title: 'T', body: 'b', links: [] }],
       }),
     ).not.toThrow();
     expect(() =>

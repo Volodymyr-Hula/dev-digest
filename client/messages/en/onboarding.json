@@ -1,17 +1,73 @@
 {
-  "title": "Onboarding Tour",
-  "sections": "Sections",
-  "sectionCount": "{count} sections",
-  "regenerate": "Regenerate",
-  "regenerating": "Regenerating…",
-  "unknownError": "Unknown error",
-  "generate": {
-    "title": "Generate onboarding tour",
-    "body": "DevDigest indexes the repo and specs, then writes a 5-section guided tour: overview, architecture, key modules, getting started, and conventions & gotchas.",
-    "cta": "Generate onboarding tour",
-    "generating": "Generating…"
+  "page": {
+    "crumb": "Onboarding Tour",
+    "headingPrefix": "Onboarding for ",
+    "repoFallback": "repo",
+    "subtitle": "Generated from index of {count, number} files · last refreshed {when}",
+    "loading": "Loading the onboarding tour",
+    "loadError": {
+      "title": "Couldn’t load the onboarding tour",
+      "retry": "Retry"
+    }
   },
-  "loadError": {
-    "title": "Couldn’t load the onboarding tour"
+  "toc": {
+    "label": "On this page"
+  },
+  "sections": {
+    "architecture": "Architecture overview",
+    "critical-paths": "Critical paths",
+    "run-locally": "How to run locally",
+    "reading-path": "Guided reading path",
+    "first-tasks": "First tasks"
+  },
+  "section": {
+    "empty": "Nothing grounded for this section",
+    "noSetup": "No setup files found (README, package.json, Makefile, compose)"
+  },
+  "files": {
+    "open": "Open",
+    "openFile": "Open {path} on GitHub"
+  },
+  "runSteps": {
+    "copyCommand": "Copy command {n}",
+    "copied": "Copied",
+    "source": "from {path}"
+  },
+  "actions": {
+    "generate": "Generate onboarding tour",
+    "generating": "Generating…",
+    "regenerate": "Regenerate",
+    "regenerating": "Regenerating…",
+    "copyMarkdown": "Copy as Markdown",
+    "downloadMarkdown": "Download .md"
+  },
+  "empty": {
+    "title": "No onboarding tour yet",
+    "body": "DevDigest reads the repo index and its setup files, then writes a guided tour with five sections:"
+  },
+  "banners": {
+    "failed": {
+      "title": "The last generation failed",
+      "details": "Details: {error}",
+      "retry": "Retry",
+      "codes": {
+        "not_indexed": "The repo is not indexed yet. Wait until indexing finishes, then generate the tour again.",
+        "llm_failed": "The model call failed. Check the Onboarding model and its API key in Settings → Feature Models, then retry.",
+        "empty_result": "The model returned nothing that could be checked against the repo index. Retry, or pick a stronger Onboarding model in Settings.",
+        "timeout": "Generation took too long and was stopped. Retry, or pick a faster Onboarding model in Settings.",
+        "interrupted": "The previous generation was interrupted (the API restarted). Generate the tour again.",
+        "unknown": "The generation failed unexpectedly."
+      }
+    },
+    "outdated": "Generated from an older index ({sha})",
+    "partial": "Built from a partial index; some files may be missing",
+    "notIndexed": {
+      "title": "Index this repo first",
+      "link": "Start indexing"
+    }
+  },
+  "toast": {
+    "copied": "Tour copied as Markdown",
+    "copyFailed": "Couldn’t copy to clipboard"
   }
 }
