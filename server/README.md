@@ -55,6 +55,7 @@ flowchart TB
   end
   subgraph Review["Review & runs"]
     reviews["reviews<br/>/pulls/:id/review · /reviews · /findings/:id/(accept|dismiss)<br/>/runs/:id/(events|trace)"]
+    brief["brief<br/>GET · POST /pulls/:id/brief"]
   end
   subgraph Agents["Agents"]
     agents["agents<br/>/agents · /agents/:id · /agents/:id/skills"]
@@ -72,6 +73,8 @@ flowchart TB
   HEALTH["/health (liveness) · /health/ready (DB ping → 200/503)"]
 ```
 
+PR Brief (`modules/brief`): `GET /pulls/:id/brief` returns `{ brief, stale }` and never calls a model; `POST /pulls/:id/brief` (no body, 10/min) makes one structured call with the `risk_brief` feature model, stores the brief in `pr_brief` and records an `agent_runs` row with `kind='brief'` and `attempts` (migration 0018). Errors: 404 `not_found`, 500 `config_error`, 502 `external_service_error`, 504 `brief_timeout`. Details: [docs/architecture.md](docs/architecture.md#pr-brief).
+
 ## Environment
 
 `server/.env` (copied from `.env.example`):
@@ -87,7 +90,8 @@ flowchart TB
 | `PROJECT_DOCS_GLOBS` | `**/{specs,docs,insights}/**/*.md` | `;`-separated repo-relative globs of Markdown docs agents/skills may attach (project context). Supported: `**`, `*`, `?`, one level of `{a,b}`; anything else is literal. Absolute or `..` globs fail boot. Limits: 1000 listed docs, 50 attached per agent/skill, 8000 tokens per doc, 20000 per prompt (repeated per map-reduce chunk) |
 | `DEVDIGEST_CLONE_DIR` | `./clones` | imported-repo checkouts (git-ignored) |
 | `LOG_LEVEL` | `info` (`silent` in test) | pino level |
-| `NODE_ENV` | `development` | `test` → silent logs + global rate-limit disabled |
+| `RATE_LIMIT_MAX` | `120` | global requests per minute per IP; `scripts/e2e.sh` raises it to 10000 (`E2E_RATE_LIMIT_MAX`) |
+| `NODE_ENV` | `development` | `test` → silent logs + rate limiting disabled (per-route limits too) |
 
 pgvector is enabled by migration `0000`. `pnpm db:seed` is idempotent demo data;
 its contents are listed in [`../e2e/specs/seed-fixtures.md`](../e2e/specs/seed-fixtures.md).

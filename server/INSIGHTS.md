@@ -22,6 +22,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 - **Expect the blast importer hop to reach endpoints only for code imported by a `routes.ts` file, never for a service** — routes get services from the Container (`container.xService`), so `file_edges` has `platform/container.ts → modules/x/service.ts` and no `routes.ts → service.ts` edge; a changed service helper shows callers but 0 endpoints. Helpers called directly from routes (e.g. `modules/_shared/context.ts` `getContext`, 11 routes files) do reach endpoints. Evidence: `select from_file,to_file from file_edges where to_file like 'server/src/modules/smart-diff/%'` on the fork index. (2026-12-01)
 - **Seed a `file_rank` row for every `references.from_path` in repo-intel fixtures** — `getResolvedCallers` inner-joins `file_rank`, so a reference from an unranked file silently disappears (including a same-file reference meant to prove the declaring-file filter). Evidence: `src/modules/repo-intel/repository.ts:511-530` (`.innerJoin(`); `src/db/seed.ts` blast fixtures. (2026-12-01)
 - **Don't read the indexer's `file_facts.endpoints` as "server routes"** — the extractor also records `GET /x` strings from client fetch hooks (`client/src/lib/hooks/*.ts`) and from `*.it.test.ts` inject calls; blast hides test files via `isTestFile` (`src/modules/repo-intel/helpers.ts`), client hooks still count. Evidence: `select file_path from file_facts where repo_id=<fork>` listed `client/src/lib/hooks/core.ts` (11) and `server/test/intent.it.test.ts` (14). (2026-12-01)
+- **When adding an `agent_runs.kind`, expect it hidden from run history but counted in PR cost** — `/runs` and `/runs/active` filter `kind = 'review'` (`src/modules/reviews/repository/run.repo.ts:28,54`), while the PR-list cost sum has no kind filter (`src/modules/pulls/routes.ts:138-149`). `intent` and `brief` rely on exactly this; a kind that must show in history needs those queries changed. Evidence: `test/brief.it.test.ts` NFR-06 case. (2026-12-06)
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
@@ -38,6 +39,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-06 — PR Brief (`modules/brief`, `agent_runs.attempts`, `RATE_LIMIT_MAX`) → run-kind visibility rule; rate-limit-in-test fact moved to `server/CLAUDE.md`.
 - 2026-12-06 — onboarding tour module (SPEC-02) → Container-getter wiring over route-built repos.
 - 2026-12-06 — project context (SPEC-01: `modules/project-context`, executor injection) → 400-vs-422 route schema rule; tests outside typecheck.
 - 2026-11-27 — Smart Diff (`modules/smart-diff`, `GET /pulls/:id/smart-diff`) → reuse `reviewRepo` via local interface, null-agent bucket, `pr_files` order, parse→422 trap, container spy.

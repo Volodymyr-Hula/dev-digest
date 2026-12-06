@@ -38,7 +38,7 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `/` | `app/page.tsx` | – | client |
 | `/onboarding` | `app/onboarding/page.tsx` → `AddRepoView` | – | client |
 | `/repos/:repoId/pulls` | `pulls/page.tsx` | `repoId`; `?status` | client |
-| `/repos/:repoId/pulls/:number` | `pulls/[number]/page.tsx` | `repoId`, `number`; `?tab`, `?trace` | client |
+| `/repos/:repoId/pulls/:number` | `pulls/[number]/page.tsx` | `repoId`, `number`; `?tab`, `?trace`, `?file`, `?line` | client |
 | `/repos/:repoId/conventions` | `app/repos/[repoId]/conventions/page.tsx` → `ConventionsView` | `repoId` | client |
 | `/agents` | `app/agents/page.tsx` → `AgentsListView` | – | server page, client view |
 | `/agents/:id` | `app/agents/[id]/page.tsx` | `id`; `?tab` | client |
@@ -109,7 +109,9 @@ Header (`PrDetailHeader.tsx`): number, title, author, `branch → base`, `+addit
 
 Run review: `RunReviewDropdown` offers "Run all" (`{all:true}`, only enabled agents) and one item per agent regardless of `enabled` (`RunReviewDropdown.tsx:54-61`). Starting a run switches to the `findings` tab (page:132) and invalidates `["pr-active-runs", prId]` (133); `useRunReview` itself invalidates `["reviews", prId]` (reviews:133).
 
-Tab `overview` (`OverviewTab`): renders the PR body as plain text in a `Description` section only when body is non-empty; otherwise nothing.
+Tab `overview` (`OverviewTab`): first the PR Brief section (`PrBriefSection`: `GET /pulls/:id/brief` on mount, never a POST; Generate / Refresh → `POST /pulls/:id/brief`; summary, Risk areas, Review focus, outdated badge when `stale`; a failed POST keeps the previous brief and shows an inline error with Retry) and the verdict banner of the newest review with a verdict, then Intent, Blast radius, Prior PRs and the PR body as plain text in a `Description` section only when the body is non-empty. A risk ref or focus item on a changed file calls `openFile(file, line)`, which sets `tab=diff`, `file`, `line` in one `router.replace`; a file outside the PR's diff shows "File not in this PR's diff" and changes nothing. Details: [ui-architecture.md](../docs/ui-architecture.md#pr-brief-overview-tab).
+
+`?file` / `?line`: read by the page and passed to `DiffTab` as `targetFile` / `targetLine`. The group holding the file opens (Smart order), the `FileCard` opens and scrolls the target line into view and marks it; a line not rendered in the diff scrolls the card header and shows "Line N is not in the diff — showing file". `setTab` clears both params.
 
 Tab `findings` (`FindingsTab.tsx`):
 
