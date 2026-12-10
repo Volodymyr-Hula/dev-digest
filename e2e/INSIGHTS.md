@@ -7,6 +7,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
+- **After adding an Overview section, `scrollintoview` the exact control a flow clicks below it, not its enclosing section** — the PR Brief section pushed IntentPanel down and flow 09's `Edit` click was lost; `scrollintoview [data-testid="intent-panel"]` still failed (`✗ the intent edit form renders`), `scrollintoview [data-testid="intent-panel"] button` passed (likely the section top lands under the sticky PR header — unverified). Evidence: `flows/09-pr-intent.flow.json:15`. (2026-12-06)
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
@@ -22,6 +23,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-06 — PR Brief flow 13 + flow 09 fix; full-run 429s fixed by `RATE_LIMIT_MAX` in `scripts/e2e.sh` → scroll-the-control rule.
 - 2026-11-20 — self-check fixes → `file:line` evidence on all entries; agent-browser fix extended with `AGENT_BROWSER_BIN`.
 - 2026-11-20 — dedupe → promoted the CSS-uppercase entry to `specs/flow-format.md` F8.
 - 2026-11-20 — cost badge e2e step → CSS-uppercase text match, agent-browser node-version workaround, 05 flake question.

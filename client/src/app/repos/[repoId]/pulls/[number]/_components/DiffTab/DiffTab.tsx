@@ -24,11 +24,15 @@ interface DiffTabProps {
   /** Used to build github.com links on finding cards. */
   repoFullName?: string | null;
   headSha?: string | null;
+  /** File to open (from `?file=`): its role group and card open and it scrolls into view. */
+  targetFile?: string | null;
+  /** Line of `targetFile` (from `?line=`) to scroll to and highlight; null = just the file. */
+  targetLine?: number | null;
 }
 
 type Order = "smart" | "original";
 
-export function DiffTab({ prId, files, canComment, repoFullName, headSha }: DiffTabProps) {
+export function DiffTab({ prId, files, canComment, repoFullName, headSha, targetFile, targetLine }: DiffTabProps) {
   const t = useTranslations("prReview.smartDiff");
   const { data: comments } = usePrComments(prId);
   const create = useCreatePrComment(prId);
@@ -74,6 +78,10 @@ export function DiffTab({ prId, files, canComment, repoFullName, headSha }: Diff
   const groups = React.useMemo(
     () => (smartDiff.data ? toGroupedFiles(smartDiff.data.groups, files) : []),
     [smartDiff.data, files],
+  );
+  const target = React.useMemo(
+    () => (targetFile ? { file: targetFile, line: targetLine ?? null } : undefined),
+    [targetFile, targetLine],
   );
   const additions = files.reduce((n, f) => n + (f.additions ?? 0), 0);
   const deletions = files.reduce((n, f) => n + (f.deletions ?? 0), 0);
@@ -123,7 +131,7 @@ export function DiffTab({ prId, files, canComment, repoFullName, headSha }: Diff
       {order === "smart" && !reviewed && files.length > 0 && <div style={s.notReviewed}>{t("notReviewed")}</div>}
 
       {order === "original" || files.length === 0 ? (
-        <DiffViewer files={files} commenting={commenting} findings={findingApi} />
+        <DiffViewer files={files} commenting={commenting} findings={findingApi} target={target} />
       ) : smartDiff.isError ? (
         <ErrorState
           title={t("loadError")}
@@ -147,6 +155,8 @@ export function DiffTab({ prId, files, canComment, repoFullName, headSha }: Diff
                   files={g.files}
                   findingFileCount={reviewed ? filesWithFindings(g.files, selected) : 0}
                   defaultOpen={!DEFAULT_COLLAPSED_ROLES.includes(g.role)}
+                  forceOpen={!!target && g.files.some((f) => f.path === target.file)}
+                  target={target}
                   commenting={commenting}
                   findings={findingApi}
                 />

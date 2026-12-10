@@ -26,25 +26,98 @@ export const Conformance = z.object({
 export type Conformance = z.infer<typeof Conformance>;
 
 // ---- Onboarding ----
-export const OnboardingLink = z.object({
-  label: z.string(),
-  path: z.string(),
-});
-export type OnboardingLink = z.infer<typeof OnboardingLink>;
+// Onboarding Tour (SPEC-02): one stored tour per repo, built by one LLM call
+// and grounded against the repo index. Limits are shared so the server clips
+// LLM text to exactly what the schema accepts.
+export const ONBOARDING_LIMITS = {
+  summaryMax: 1500,
+  reasonMax: 160,
+  titleMax: 80,
+  criticalPathsMax: 8,
+  runStepsMax: 12,
+  readingPathMax: 10,
+  firstTasksMax: 5,
+  taskPathsMax: 3,
+} as const;
 
-export const OnboardingSection = z.object({
-  kind: z.string(),
-  title: z.string(),
-  body: z.string(), // markdown
-  diagram: z.string().nullish(), // mermaid
-  links: z.array(OnboardingLink),
+export const OnboardingFileItem = z.object({
+  path: z.string().min(1),
+  reason: z.string().max(ONBOARDING_LIMITS.reasonMax),
 });
-export type OnboardingSection = z.infer<typeof OnboardingSection>;
+export type OnboardingFileItem = z.infer<typeof OnboardingFileItem>;
 
-export const Onboarding = z.object({
-  sections: z.array(OnboardingSection),
+export const OnboardingRunStep = z.object({
+  command: z.string().min(1),
+  source_path: z.string().min(1),
 });
-export type Onboarding = z.infer<typeof Onboarding>;
+export type OnboardingRunStep = z.infer<typeof OnboardingRunStep>;
+
+export const OnboardingFirstTask = z.object({
+  title: z.string().min(1).max(ONBOARDING_LIMITS.titleMax),
+  why: z.string().max(ONBOARDING_LIMITS.reasonMax),
+  paths: z.array(z.string().min(1)).min(1).max(ONBOARDING_LIMITS.taskPathsMax),
+});
+export type OnboardingFirstTask = z.infer<typeof OnboardingFirstTask>;
+
+export const OnboardingIndexStatus = z.enum(['full', 'partial', 'degraded', 'failed']);
+export type OnboardingIndexStatus = z.infer<typeof OnboardingIndexStatus>;
+
+export const OnboardingTour = z.object({
+  architecture: z.object({
+    summary: z.string().max(ONBOARDING_LIMITS.summaryMax), // markdown
+    diagram: z.string().nullable(), // mermaid
+  }),
+  critical_paths: z.array(OnboardingFileItem).max(ONBOARDING_LIMITS.criticalPathsMax),
+  run_steps: z.array(OnboardingRunStep).max(ONBOARDING_LIMITS.runStepsMax),
+  reading_path: z.array(OnboardingFileItem).max(ONBOARDING_LIMITS.readingPathMax),
+  first_tasks: z.array(OnboardingFirstTask).max(ONBOARDING_LIMITS.firstTasksMax),
+  meta: z.object({
+    // null when the index row still holds the '' placeholder sha
+    indexed_sha: z.string().nullable(),
+    files_indexed: z.number().int(),
+    index_status: OnboardingIndexStatus,
+    model: z.string(),
+    generated_at: z.string(),
+    setup_sources: z.array(z.string()),
+  }),
+});
+export type OnboardingTour = z.infer<typeof OnboardingTour>;
+
+export const OnboardingErrorCode = z.enum([
+  'not_indexed',
+  'llm_failed',
+  'empty_result',
+  'timeout',
+  'interrupted',
+  'unknown',
+]);
+export type OnboardingErrorCode = z.infer<typeof OnboardingErrorCode>;
+
+export const OnboardingGenerationState = z.object({
+  status: z.enum(['queued', 'running', 'succeeded', 'failed']),
+  error_code: OnboardingErrorCode.nullable(),
+  error: z.string().nullable(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+});
+export type OnboardingGenerationState = z.infer<typeof OnboardingGenerationState>;
+
+export const OnboardingResponse = z.object({
+  tour: OnboardingTour.nullable(),
+  generation: OnboardingGenerationState.nullable(),
+  index: z.object({
+    last_indexed_sha: z.string().nullable(),
+    files_indexed: z.number().int(),
+    status: OnboardingIndexStatus,
+  }),
+});
+export type OnboardingResponse = z.infer<typeof OnboardingResponse>;
+
+export const OnboardingConflictCode = z.enum(['generation_active', 'not_indexed']);
+export type OnboardingConflictCode = z.infer<typeof OnboardingConflictCode>;
+
+export const OnboardingGenerateResponse = z.object({ jobId: z.string() });
+export type OnboardingGenerateResponse = z.infer<typeof OnboardingGenerateResponse>;
 
 // ---- Eval ----
 export const EvalPerTrace = z.object({

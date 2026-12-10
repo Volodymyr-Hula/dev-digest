@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { FindingRecord, PrFile, ReviewRecord, SmartDiff } from "@devdigest/shared";
 import { IntlWrapper } from "@/test/intl";
 import { finding } from "@/test/findings";
+import { mockScrollIntoView, type ScrollMock } from "@/test/scroll";
 import { DiffTab } from "./DiffTab";
 
 /**
@@ -397,5 +398,139 @@ describe("DiffTab — failed finding action (FR-026)", () => {
     // everything else is unchanged: the card and the counter stay
     expect(screen.getByTestId("group-finding-count")).toHaveTextContent("● 2");
     expect(screen.getAllByTestId("file-finding-dot")).toHaveLength(2);
+  });
+});
+
+/**
+ * Navigation target from the PR Brief (spec: specs/pr-brief.md AC-032, AC-033, AC-034, AC-037, AC-038,
+ * EC-12, EC-13). `targetFile`/`targetLine` are the `?file=`/`?line=` URL params the page passes down.
+ */
+describe("DiffTab — navigation target", () => {
+  let scroll: ScrollMock;
+  beforeEach(() => {
+    scroll = mockScrollIntoView();
+  });
+  afterEach(() => scroll.restore());
+
+  const BIG_PATCH = "@@ -0,0 +1,250 @@\n" + Array.from({ length: 250 }, (_, i) => `+const v${i + 1} = ${i + 1};`).join("\n");
+  const BIG: PrFile = { path: "src/big.ts", additions: 250, deletions: 0, patch: BIG_PATCH };
+  const FILES_BIG = [...FILES, BIG];
+
+  function renderTarget(
+    target: { file?: string | null; line?: number | null },
+    files: PrFile[] = FILES,
+  ) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const ui = (t: { file?: string | null; line?: number | null }) => (
+      <QueryClientProvider client={qc}>
+        <IntlWrapper>
+          <DiffTab
+            prId={PR_ID}
+            files={files}
+            canComment={false}
+            repoFullName="acme/payments-api"
+            headSha="abc1234"
+            targetFile={t.file ?? null}
+            targetLine={t.line ?? null}
+          />
+        </IntlWrapper>
+      </QueryClientProvider>
+    );
+    const view = render(ui(target));
+    return { rerenderTarget: (t: { file?: string | null; line?: number | null }) => view.rerender(ui(t)) };
+  }
+
+  const markedLine = () => document.querySelector("[data-target-line]");
+
+  it("opens the collapsed Docs group for a target inside it, scrolls and marks the line, and leaves the other collapsed group closed", async () => {
+    renderTarget({ file: "docs/rate-limiting.md", line: 2 });
+    const headers = await groupHeaders();
+
+    expect(headerOf(headers, "Docs")).toHaveAttribute("aria-expanded", "true");
+    expect(headerOf(headers, "Boilerplate")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("docs/rate-limiting.md")).toBeInTheDocument();
+    expect(screen.queryByText("pnpm-lock.yaml")).not.toBeInTheDocument();
+
+    expect(markedLine()).toHaveAttribute("data-target-line", "2");
+    expect(markedLine()).toHaveTextContent("100 req/min");
+    expect(scroll.scrolled).toEqual([markedLine()]);
+  });
+
+  it("a file-only target in a collapsed group opens the group and scrolls the file header", async () => {
+    renderTarget({ file: "pnpm-lock.yaml" });
+    const headers = await groupHeaders();
+
+    expect(headerOf(headers, "Boilerplate")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("limiter: 2.0.0")).toBeInTheDocument();
+    expect(markedLine()).toBeNull();
+    expect(scroll.scrolled).toHaveLength(1);
+    expect(scroll.scrolled[0]).toHaveTextContent("pnpm-lock.yaml");
+  });
+
+  it("opens an auto-collapsed 250-line file card in an open group and scrolls to the target line", async () => {
+    installApi({ smartDiff: smartDiff({ core: ["src/api/users.ts", "src/config.ts", "src/big.ts"] }) });
+    renderTarget({ file: "src/big.ts", line: 200 }, FILES_BIG);
+    await groupHeaders();
+
+    expect(screen.getByText("const v200 = 200;")).toBeInTheDocument();
+    expect(markedLine()).toHaveAttribute("data-target-line", "200");
+    expect(scroll.scrolled).toEqual([markedLine()]);
+  });
+
+  it("opens both the collapsed group and the large card when the target is a 250-line file in Docs", async () => {
+    installApi({ smartDiff: smartDiff({ docs: ["docs/rate-limiting.md", "src/big.ts"] }) });
+    renderTarget({ file: "src/big.ts", line: 3 }, FILES_BIG);
+    const headers = await groupHeaders();
+
+    expect(headerOf(headers, "Docs")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("const v3 = 3;")).toBeInTheDocument();
+    expect(markedLine()).toHaveAttribute("data-target-line", "3");
+  });
+
+  it("works in Original order too: the large card opens and the line is marked and scrolled to", async () => {
+    const user = userEvent.setup();
+    installApi({ smartDiff: smartDiff({ core: ["src/api/users.ts", "src/config.ts", "src/big.ts"] }) });
+    renderTarget({ file: "src/big.ts", line: 120 }, FILES_BIG);
+    await groupHeaders();
+
+    await user.click(screen.getByRole("button", { name: "Original order" }));
+    expect(screen.queryByTestId("smart-diff-groups")).not.toBeInTheDocument();
+
+    expect(screen.getByText("const v120 = 120;")).toBeInTheDocument();
+    expect(markedLine()).toHaveAttribute("data-target-line", "120");
+    expect(scroll.scrolled.at(-1)).toBe(markedLine());
+  });
+
+  it("a target line outside the rendered hunks shows 'Line 999 is not in the diff — showing file' on that card and scrolls its header", async () => {
+    renderTarget({ file: "src/config.ts", line: 999 });
+    await groupHeaders();
+
+    expect(screen.getByTestId("target-notice")).toHaveTextContent("Line 999 is not in the diff — showing file");
+    expect(markedLine()).toBeNull();
+    expect(scroll.scrolled).toHaveLength(1);
+    expect(scroll.scrolled[0]).toHaveTextContent("src/config.ts");
+  });
+
+  it("a target that arrives after mount (URL change) opens the collapsed group then", async () => {
+    const { rerenderTarget } = renderTarget({});
+    const headers = await groupHeaders();
+    expect(headerOf(headers, "Docs")).toHaveAttribute("aria-expanded", "false");
+    expect(scroll.scrolled).toEqual([]);
+
+    rerenderTarget({ file: "docs/rate-limiting.md", line: 1 });
+    expect(headerOf(await groupHeaders(), "Docs")).toHaveAttribute("aria-expanded", "true");
+    expect(markedLine()).toHaveAttribute("data-target-line", "1");
+    expect(scroll.scrolled).toHaveLength(1);
+  });
+
+  it("a target file that is not among the PR's files changes nothing: groups keep their defaults and nothing scrolls", async () => {
+    renderTarget({ file: "src/not-in-pr.ts", line: 4 });
+    const headers = await groupHeaders();
+
+    expect(headerOf(headers, "Docs")).toHaveAttribute("aria-expanded", "false");
+    expect(headerOf(headers, "Boilerplate")).toHaveAttribute("aria-expanded", "false");
+    expect(markedLine()).toBeNull();
+    expect(screen.queryByTestId("target-notice")).not.toBeInTheDocument();
+    expect(scroll.scrolled).toEqual([]);
   });
 });

@@ -214,6 +214,11 @@ export class ReviewRunExecutor {
         );
       }
 
+      // Project context (SPEC-01): repo Markdown docs attached to the agent and
+      // its enabled skills, read from the clone. Best-effort (NFR-07): any
+      // failure runs the review without the section.
+      const projectContext = await this.resolveProjectContext(workspaceId, agent.id, repo, runLog);
+
       // ---- Engine: assemble → single-pass → grounding -----------------------
       // The pure review pipeline lives in @devdigest/reviewer-core (shared with
       // the CI runner). The service owns only I/O: repo-intel context resolution
@@ -237,6 +242,7 @@ export class ReviewRunExecutor {
         // Why the PR exists (rendered by the intent module); omitted when none.
         ...(intent ? { intent } : {}),
         ...(skills.texts.length > 0 ? { skills: skills.texts } : {}),
+        ...(projectContext.docs.length > 0 ? { specs: projectContext.docs } : {}),
         task,
         sessionId: `${repo.owner}/${repo.name}#${pull.number}:${agent.name}`,
         onEvent: (e) => runLog.event(e.kind, e.msg, e.data),
@@ -302,8 +308,13 @@ export class ReviewRunExecutor {
         })),
         raw_output: outcome.raw,
         memory_pulled: [],
-        specs_read: [],
+        // Paths actually injected, in prompt order (AC-080).
+        specs_read: projectContext.entries
+          .filter((e) => e.status === 'included' || e.status === 'truncated')
+          .map((e) => e.path),
         skills_used: skills.used,
+        project_context: projectContext.entries,
+        project_context_tokens: projectContext.tokens,
         // Persisted log = the run's FULL event buffer (incl. shared pre-work:
         // diff load + intent), not just events recorded inside this method.
         log: runLog.logFor(runId),
@@ -393,6 +404,29 @@ export class ReviewRunExecutor {
     }
     runLog.info(`callers digest: ${rows.length} caller signature(s) attached`);
     return out.join('\n');
+  }
+
+  /**
+   * SPEC-01 — the run's project documents. Reads files only (no LLM call,
+   * AC-072). Never breaks the run (NFR-07): on error the review runs without
+   * the `## Project context` section and the trace records no entries.
+   */
+  private async resolveProjectContext(
+    workspaceId: string,
+    agentId: string,
+    repo: RepoRow,
+    runLog: RunLogger,
+  ): Promise<{ docs: { path: string; content: string }[]; entries: NonNullable<RunTrace['project_context']>; tokens: number }> {
+    try {
+      const ctx = await this.container.projectContext.assembleForRun({ workspaceId, agentId, repo });
+      if (ctx.entries.length > 0) {
+        runLog.info(`Project context: ${ctx.docs.length} doc(s), ≈${ctx.tokens} tokens`);
+      }
+      return ctx;
+    } catch (err) {
+      runLog.info(`Project context skipped — ${(err as Error).message}`);
+      return { docs: [], entries: [], tokens: 0 };
+    }
   }
 
   /**

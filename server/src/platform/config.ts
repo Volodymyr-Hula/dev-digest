@@ -36,6 +36,14 @@ const EnvSchema = z.object({
   API_ALLOWED_HOSTS: z.string().optional(),
   WEB_PORT: z.coerce.number().int().default(13000),
   DEVDIGEST_CLONE_DIR: z.string().optional(),
+  // Project context (SPEC-01): `;`-separated repo-relative globs of Markdown
+  // docs that agents and skills may attach. Unset/empty → DEFAULT_PROJECT_DOC_GLOBS.
+  // `;` (not `,`) because the default glob itself contains `{a,b}` alternation.
+  PROJECT_DOCS_GLOBS: z.string().optional(),
+  // Global per-IP request budget per minute (`@fastify/rate-limit`, src/app.ts).
+  // scripts/e2e.sh raises it: a full browser e2e run loads PR pages fast enough
+  // to exceed 120/min from one IP.
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   // `.env` (and .env.example) ship `LOG_LEVEL=` empty; an empty string is not a
   // valid enum member, so coerce '' → undefined to fall through to the default.
@@ -58,6 +66,8 @@ export type AppConfig = {
   /** Browser origins allowed to call the API (CORS + Origin check). */
   allowedOrigins: string[];
   webPort: number;
+  /** Global per-IP requests per minute (RATE_LIMIT_MAX, default 120). */
+  rateLimitMax: number;
   /** Absolute path where repos are cloned (~/.devdigest/workspace by default). */
   cloneDir: string;
   /** Absolute path to the writable secrets store (BYO keys from the UI). */
@@ -75,7 +85,31 @@ export type AppConfig = {
    * EXACTLY like the ripgrep-only baseline.
    */
   repoIntelEnabled: boolean;
+  /** Repo-relative globs of project docs that may be attached (SPEC-01, C-07). */
+  projectDocGlobs: string[];
 };
+
+export const DEFAULT_PROJECT_DOC_GLOBS = ['**/{specs,docs,insights}/**/*.md'];
+
+/**
+ * Parses PROJECT_DOCS_GLOBS. A glob that is absolute or holds a `..` segment
+ * could reach outside the clone, so it fails boot instead of being skipped.
+ */
+export function parseProjectDocGlobs(raw: string | undefined): string[] {
+  const globs = (raw ?? '')
+    .split(';')
+    .map((g) => g.trim())
+    .filter((g) => g.length > 0);
+  for (const g of globs) {
+    if (isAbsolute(g) || g.startsWith('/') || g.startsWith('\\') || /^[A-Za-z]:/.test(g)) {
+      throw new Error(`PROJECT_DOCS_GLOBS: absolute glob not allowed: ${g}`);
+    }
+    if (g.split(/[\\/]/).includes('..')) {
+      throw new Error(`PROJECT_DOCS_GLOBS: '..' not allowed in glob: ${g}`);
+    }
+  }
+  return globs.length > 0 ? globs : [...DEFAULT_PROJECT_DOC_GLOBS];
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = EnvSchema.parse(env);
@@ -97,6 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ],
     allowedOrigins: [`http://localhost:${parsed.WEB_PORT}`, `http://127.0.0.1:${parsed.WEB_PORT}`],
     webPort: parsed.WEB_PORT,
+    rateLimitMax: parsed.RATE_LIMIT_MAX,
     cloneDir,
     secretsPath: join(homedir(), '.devdigest', 'secrets.json'),
     nodeEnv: parsed.NODE_ENV,
@@ -104,5 +139,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webOrigin: `http://localhost:${parsed.WEB_PORT}`,
     embeddingsEnabled: parsed.EMBEDDINGS_ENABLED === 'true',
     repoIntelEnabled: parsed.REPO_INTEL_ENABLED !== 'false',
+    projectDocGlobs: parseProjectDocGlobs(parsed.PROJECT_DOCS_GLOBS),
   };
 }

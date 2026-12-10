@@ -15,11 +15,18 @@ import { getEncoding, type Tiktoken } from 'js-tiktoken';
 
 export interface Tokenizer {
   count(text: string): number;
+  /** The first `max` tokens of `text` (the text itself when it is shorter). */
+  head(text: string, max: number): string;
 }
 
 /** Heuristic fallback used before/instead of a real encoder. */
 export function approxTokens(text: string): number {
   return Math.ceil(text.length / 4);
+}
+
+/** Heuristic `head`: ~4 characters per token. */
+export function approxHead(text: string, max: number): string {
+  return text.slice(0, Math.max(0, max) * 4);
 }
 
 export class TiktokenTokenizer implements Tokenizer {
@@ -35,6 +42,19 @@ export class TiktokenTokenizer implements Tokenizer {
       // BPE load failed once — don't retry per call; stick to the heuristic.
       this.broken = true;
       return approxTokens(text);
+    }
+  }
+
+  head(text: string, max: number): string {
+    if (this.broken) return approxHead(text, max);
+    try {
+      this.enc ??= getEncoding('cl100k_base');
+      const ids = this.enc.encode(text);
+      if (ids.length <= max) return text;
+      return this.enc.decode(ids.slice(0, Math.max(0, max)));
+    } catch {
+      this.broken = true;
+      return approxHead(text, max);
     }
   }
 }

@@ -11,6 +11,9 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Wire a new module's service through a Container getter (`container.onboardingService`), not `new XRepo(container.db)` in `routes.ts`** — depcruise `routes-no-infra` reports the route form as a NEW error; only the conventions/skills instances are baselined. Evidence: `src/platform/container.ts` `onboardingService`; `src/modules/onboarding/routes.ts`. (2026-12-06)
+- **For an AC that demands 400 on bad request content, keep the route schema loose and throw an `AppError(…, 400)` from the service** — every ZodError from a route schema becomes `422 validation_error` in `app.ts`, so `.max(50)` / a refine on the route answers 422. Evidence: `src/app.ts` error handler; `src/modules/project-context/routes.ts` + `service.ts` (AC-040, AC-010). (2026-12-06)
+- **`pnpm typecheck` does not check `test/**`** — `tsconfig.json` `include` is `src/**/*.ts` + `vitest.d.ts`, so widening a port (e.g. `Tokenizer.head`) leaves inline test mocks compiling; they fail only at runtime if a test calls the new method. Evidence: `server/tsconfig.json:28`. (2026-12-06)
 - **Don't rely on `pr_files` order being GitHub's order** — the table has no order column and `getPrFiles` has no `ORDER BY`, so "original order" is heap insertion order. Evidence: `src/modules/reviews/repository.ts:39`. (2026-11-27)
 - **Give `agent_id = null` reviews their own bucket in any per-agent selection** — the seeded review has no `agent_id`/`run_id`, so a selector keyed on agent silently drops the seed findings. Evidence: `src/db/seed.ts` seeded review insert; `src/modules/smart-diff/helpers.ts` `selectLatestReviewPerAgent` (`r.agentId ?? null`). (2026-11-27)
 - **Before adding a module repository, check `container.reviewRepo`** — `ReviewRepository` already exposes `getPull(workspaceId, prId)`, `getPrFiles(prId)` and `reviewsForPull(prId)`; depend on them through a local narrow interface in `<module>/types.ts` (onion rule 5 forbids importing `reviews/repository.ts`). Evidence: `src/modules/reviews/repository.ts:31,39,64`; `src/modules/smart-diff/types.ts` `SmartDiffReads`. (2026-11-27)
@@ -19,6 +22,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 - **Expect the blast importer hop to reach endpoints only for code imported by a `routes.ts` file, never for a service** — routes get services from the Container (`container.xService`), so `file_edges` has `platform/container.ts → modules/x/service.ts` and no `routes.ts → service.ts` edge; a changed service helper shows callers but 0 endpoints. Helpers called directly from routes (e.g. `modules/_shared/context.ts` `getContext`, 11 routes files) do reach endpoints. Evidence: `select from_file,to_file from file_edges where to_file like 'server/src/modules/smart-diff/%'` on the fork index. (2026-12-01)
 - **Seed a `file_rank` row for every `references.from_path` in repo-intel fixtures** — `getResolvedCallers` inner-joins `file_rank`, so a reference from an unranked file silently disappears (including a same-file reference meant to prove the declaring-file filter). Evidence: `src/modules/repo-intel/repository.ts:511-530` (`.innerJoin(`); `src/db/seed.ts` blast fixtures. (2026-12-01)
 - **Don't read the indexer's `file_facts.endpoints` as "server routes"** — the extractor also records `GET /x` strings from client fetch hooks (`client/src/lib/hooks/*.ts`) and from `*.it.test.ts` inject calls; blast hides test files via `isTestFile` (`src/modules/repo-intel/helpers.ts`), client hooks still count. Evidence: `select file_path from file_facts where repo_id=<fork>` listed `client/src/lib/hooks/core.ts` (11) and `server/test/intent.it.test.ts` (14). (2026-12-01)
+- **When adding an `agent_runs.kind`, expect it hidden from run history but counted in PR cost** — `/runs` and `/runs/active` filter `kind = 'review'` (`src/modules/reviews/repository/run.repo.ts:28,54`), while the PR-list cost sum has no kind filter (`src/modules/pulls/routes.ts:138-149`). `intent` and `brief` rely on exactly this; a kind that must show in history needs those queries changed. Evidence: `test/brief.it.test.ts` NFR-06 case. (2026-12-06)
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
@@ -35,6 +39,9 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-06 — PR Brief (`modules/brief`, `agent_runs.attempts`, `RATE_LIMIT_MAX`) → run-kind visibility rule; rate-limit-in-test fact moved to `server/CLAUDE.md`.
+- 2026-12-06 — onboarding tour module (SPEC-02) → Container-getter wiring over route-built repos.
+- 2026-12-06 — project context (SPEC-01: `modules/project-context`, executor injection) → 400-vs-422 route schema rule; tests outside typecheck.
 - 2026-11-27 — Smart Diff (`modules/smart-diff`, `GET /pulls/:id/smart-diff`) → reuse `reviewRepo` via local interface, null-agent bucket, `pr_files` order, parse→422 trap, container spy.
 - 2026-11-27 — Intent Layer research + spec (`specs/intent-layer.md`) → model-router NUL byte; `linked_issue` is not a closing ref.
 - 2026-11-26 — depcruise config for own code → open question on repo wiring in skills/conventions routes.

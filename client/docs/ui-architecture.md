@@ -18,7 +18,7 @@ The whole app is effectively client-rendered; the server side is a thin shell.
 Why `'use client'` sits so high:
 
 - Data comes from a **separate Fastify API** (`apiFetch` → `NEXT_PUBLIC_API_BASE`), not from server-side fetches; there is no auth and no server data layer in `client/`. TanStack Query owns caching, polling and invalidation in the browser, so any component that touches a hook must be a Client Component.
-- Route state is URL-driven (`?tab`, `?status`, `?trace`), which needs the client-only `useSearchParams`. That is also why the root layout wraps `Providers` in `<Suspense fallback={null}>` (`layout.tsx:29`) — Next requires a Suspense boundary above `useSearchParams` consumers.
+- Route state is URL-driven (`?tab`, `?status`, `?trace`, and on the PR page `?file` / `?line`), which needs the client-only `useSearchParams`. That is also why the root layout wraps `Providers` in `<Suspense fallback={null}>` (`layout.tsx:29`) — Next requires a Suspense boundary above `useSearchParams` consumers.
 - The two Server `page.tsx` files exist only because they have no route-level hooks; the directive lives one level down in `_components/<View>`.
 
 When adding a page: put `"use client"` on the page only if it calls hooks/router itself; otherwise keep the page a Server Component and push the directive into the colocated view.
@@ -63,7 +63,7 @@ flowchart LR
 
 Rules the code follows:
 
-1. Components never call `fetch`; they use a hook from `src/lib/hooks/*` (barrel `hooks/index.ts` re-exports `core`, `agents`, `reviews`, `trace`, `repo-intel`, `skills`, `conventions`, `intent`, `smart-diff`, `blast-radius`).
+1. Components never call `fetch`; they use a hook from `src/lib/hooks/*` (barrel `hooks/index.ts` re-exports `core`, `agents`, `reviews`, `trace`, `repo-intel`, `skills`, `conventions`, `intent`, `smart-diff`, `blast-radius`, `brief`).
 2. Hooks call `api.*` (`lib/api.ts:65`) which wraps `apiFetch`; failures are normalised to `ApiError` (see [api-client spec](../specs/api-client.md)).
 3. Pages consume `{data, isLoading, isError, error, refetch}` and map them to `Skeleton` / `ErrorState` / `EmptyState` from `@devdigest/ui` (details per route in the pages spec).
 4. Mutations write back through the cache, not through local state.
@@ -112,7 +112,7 @@ Strings are in the `prIntent` messages namespace (`messages/en/prIntent.json`, r
 
 ## Blast radius and prior PRs (Overview tab)
 
-`OverviewTab` (`repos/[repoId]/pulls/[number]/_components/OverviewTab/OverviewTab.tsx`) renders, in order, `IntentPanel`, `BlastRadiusPanel`, `PriorPrs` and the PR description. The page passes `prId`, `repoId`, `repoFullName` (`owner/repo`, `null` until the repo loads) and `headSha`; with a `null` repo or sha the caller rows render as plain text instead of GitHub links. Both panels read the API only (no LLM); server behaviour: [../../server/docs/architecture.md](../../server/docs/architecture.md#blast-radius).
+`OverviewTab` (`repos/[repoId]/pulls/[number]/_components/OverviewTab/OverviewTab.tsx`) renders, in order, `PrBriefSection` (see [PR Brief](#pr-brief-overview-tab)), `IntentPanel`, `BlastRadiusPanel`, `PriorPrs` and the PR description. The page passes `prId`, `repoId`, `repoFullName` (`owner/repo`, `null` until the repo loads) and `headSha`; with a `null` repo or sha the caller rows render as plain text instead of GitHub links. Both panels read the API only (no LLM); server behaviour: [../../server/docs/architecture.md](../../server/docs/architecture.md#blast-radius).
 
 `BlastRadiusPanel` (`OverviewTab/_components/BlastRadiusPanel/BlastRadiusPanel.tsx`) reads `useBlastRadius`. States: loading skeleton (`blast-loading`), `ErrorState` with retry, an empty state when there are no callers **and** the response is not degraded, otherwise the data. Degraded responses are a 200, so the panel shows the data under a `DegradedBadge`. Counts come from `counts` or, when the server omitted them, are derived from the tree (`countsOf`, `helpers.ts`); symbols are ordered by rank desc then name (`sortDownstream`). Children in its `_components/`:
 
@@ -128,6 +128,32 @@ The Tree/Graph toggle is local state (`view`, default `tree`; views listed in `B
 `PriorPrs` (`OverviewTab/_components/PriorPrs/PriorPrs.tsx`) reads `usePriorPrs`: per item `#N` (a GitHub link when `repoFullName` is known), title, author, merge date (`merged_at` cut to `YYYY-MM-DD`) and the overlapping files. Empty copy shows only when not degraded. A degraded response (`no_github_token`, `github_failed`, `rate_limited`) shows a note with the reason's text (`blast.priorPrs.degraded.<reason>`) and any history that still came back.
 
 Strings for both panels are in the `blast` messages namespace (`messages/en/blast.json`, registered in `src/test/intl.tsx` for tests). Its keys are `degraded.*` (one per blast reason), `priorPrs.*` (including `priorPrs.degraded.*`), `graph.*` (including `graph.legend.*`), `stat.*`, `view.*`.
+
+## PR Brief (Overview tab)
+
+`PrBriefSection` (`OverviewTab/_components/PrBriefSection/PrBriefSection.tsx`) is the first block of `OverviewTab`. The page passes `changedPaths` (the PR's file paths) and `onOpenFile`; `OverviewTab` also builds a `VerdictBanner` from the newest review that has a verdict (`selectLatestVerdictReview`, `OverviewTab/helpers.ts`) and passes it in, so the banner renders under the brief header. Server behaviour: [../../server/docs/architecture.md](../../server/docs/architecture.md#pr-brief).
+
+Hooks (`src/lib/hooks/brief.ts`, query key `["pr-brief", prId]`): `usePrBrief` reads `GET /pulls/:id/brief` and never triggers generation; `useGenerateBrief` posts `POST /pulls/:id/brief` and on success writes the response into the query cache (no refetch). A failed POST is toasted by the global `MutationCache.onError`.
+
+States of the section:
+
+- loading: `SectionLabel` plus a skeleton; load error: `ErrorState` with retry (`brief.loadError`).
+- no stored brief: an empty panel with a "Generate brief" button (`brief-empty`); only a click generates.
+- a stored brief: summary, `BriefFacts` (intent snapshot and risk areas left, blast snapshot right; a `null` snapshot renders no block), `ReviewFocus`. `BriefHeader` shows the Refresh button, an "Outdated" badge when the response has `stale: true`, the model / tokens / cost / age line and "Generated without: …" for `missing_inputs`.
+- while a generate request is pending a `BriefSkeleton` replaces the brief and the buttons are disabled; a failed request keeps the previous brief and shows an inline `ErrorState` with Retry (`brief-error`).
+
+`RiskAreas` rows expand (`aria-expanded`) to show the explanation and each file ref; `ReviewFocus` items are `file:line — reason` buttons. Refs are parsed by `parseFileRef` (`path`, `path:line`, `path:start-end`, `PrBriefSection/helpers.ts`). A ref opens in Files changed only when its path is in `changedPaths`; otherwise a "File not in this PR's diff" notice is shown. Model text is rendered as plain text. Strings: `brief` messages namespace (`messages/en/brief.json`).
+
+### Opening a file and line from the PR page URL
+
+The PR page (`repos/[repoId]/pulls/[number]/page.tsx`) reads two more search params besides `tab` and `trace`:
+
+| Param | Meaning |
+|-------|---------|
+| `file` | path of a changed file to open in the Files changed tab (`targetFile`) |
+| `line` | line of that file; only an integer >= 1 counts, anything else is `null` (`targetLine`) |
+
+`openFile(file, line)` sets `tab=diff`, `file` and `line` in one `router.replace` (`setParams`; a `null` value removes the param). `setTab` drops `file` and `line`, so a stale target does not fire again. `DiffTab` receives `targetFile` / `targetLine` and builds a `target`; `SmartDiffGroup` opens (`forceOpen`) the role group that contains the file, and `DiffViewer` passes `{ line }` to the matching `FileCard` only. The card opens even when it is over the auto-expand size, then scrolls once per target to the line (highlighted, RIGHT-side lines of the new file: context or added) or, when the line is not in any rendered hunk, to the file header; in that case `TargetNotice` (`components/diff-viewer/FileCard/_components/TargetNotice`) shows "Line N is not in the diff — showing file". `TargetNotice` is its own component so the shared diff viewer reads the `brief` namespace only when the notice shows.
 
 ## Internationalisation (next-intl)
 

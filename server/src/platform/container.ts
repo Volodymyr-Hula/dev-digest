@@ -39,6 +39,13 @@ import { IntentRepository } from '../modules/intent/repository.js';
 import { IntentService } from '../modules/intent/service.js';
 import { SmartDiffService } from '../modules/smart-diff/service.js';
 import { BlastRadiusService } from '../modules/blast-radius/service.js';
+import type { ProjectContextResolver } from '../modules/project-context/types.js';
+import { ProjectContextRepository } from '../modules/project-context/repository.js';
+import { ProjectContextService } from '../modules/project-context/service.js';
+import { OnboardingRepository } from '../modules/onboarding/repository.js';
+import { OnboardingService } from '../modules/onboarding/service.js';
+import { BriefRepository } from '../modules/brief/repository.js';
+import { BriefService } from '../modules/brief/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -65,6 +72,8 @@ export interface ContainerOverrides {
   fetcher?: RemoteFetcher;
   /** PR-intent resolver the review executor calls — tests inject a fake. */
   intent?: IntentResolver;
+  /** Project-context resolver the review executor calls — tests inject a fake. */
+  projectContext?: ProjectContextResolver;
 }
 
 export class Container {
@@ -94,6 +103,9 @@ export class Container {
   private _intent?: IntentService;
   private _smartDiff?: SmartDiffService;
   private _blastRadius?: BlastRadiusService;
+  private _projectContext?: ProjectContextService;
+  private _onboarding?: OnboardingService;
+  private _brief?: BriefService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -178,6 +190,75 @@ export class Container {
       github: () => this.github(),
     });
     return this._blastRadius;
+  }
+
+  /**
+   * What the review executor asks for a run's project documents. Override-first
+   * like `intent`; otherwise the one real service.
+   */
+  get projectContext(): ProjectContextResolver {
+    return this.overrides.projectContext ?? this.projectContextService;
+  }
+
+  /** The project-context service: lazy, cached, narrow deps (clone path resolved at use time, no LLM). */
+  get projectContextService(): ProjectContextService {
+    this._projectContext ??= new ProjectContextService({
+      repo: new ProjectContextRepository(this.db),
+      repoReads: this.reviewRepo,
+      clonePathFor: (repo) => this.git.clonePathFor(repo),
+      tokenizer: this.tokenizer,
+      globs: this.config.projectDocGlobs,
+    });
+    return this._projectContext;
+  }
+
+  /** The onboarding-tour service: lazy, cached, narrow deps (adapters and LLM resolved at use time). */
+  get onboardingService(): OnboardingService {
+    this._onboarding ??= new OnboardingService({
+      repo: new OnboardingRepository(this.db),
+      repoIntel: {
+        getIndexState: (id) => this.repoIntel.getIndexState(id),
+        getTopFilesByRank: (id, n, opts) => this.repoIntel.getTopFilesByRank(id, n, opts),
+        getCriticalPaths: (id) => this.repoIntel.getCriticalPaths(id),
+        getFileRank: (id, paths) => this.repoIntel.getFileRank(id, paths),
+      },
+      projectDocs: {
+        list: (ws, id) => this.projectContextService.list(ws, id),
+        content: (ws, id, path) => this.projectContextService.content(ws, id, path),
+      },
+      clonePathFor: (repo) => this.git.clonePathFor(repo),
+      tokenizer: {
+        count: (text) => this.tokenizer.count(text),
+        head: (text, max) => this.tokenizer.head(text, max),
+      },
+      llm: (provider) => this.llm(provider),
+      resolveModel: (workspaceId) => this.resolveFeatureModel(workspaceId, 'onboarding'),
+      jobs: this.jobs,
+    });
+    return this._onboarding;
+  }
+
+  /** The PR-brief service: lazy, cached, narrow deps (adapters and the LLM resolved at use time). */
+  get briefService(): BriefService {
+    this._brief ??= new BriefService({
+      repo: new BriefRepository(this.db),
+      intent: { get: (ws, prId) => this.intentService.get(ws, prId) },
+      blast: { getBlast: (ws, prId) => this.blastRadiusService.getBlast(ws, prId) },
+      smartDiff: { get: (ws, prId) => this.smartDiffService.get(ws, prId) },
+      // Sorted by name then id: `listEnabled` has no ORDER BY and the spec union order must be stable.
+      enabledAgentIds: async (ws) =>
+        (await this.agentsRepo.listEnabled(ws))
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+          .map((a) => a.id),
+      specs: (input) => this.projectContextService.assembleForRun(input),
+      llm: (provider) => this.llm(provider),
+      resolveModel: (ws) => this.resolveFeatureModel(ws, 'risk_brief'),
+      tokenizer: {
+        count: (text) => this.tokenizer.count(text),
+        head: (text, max) => this.tokenizer.head(text, max),
+      },
+    });
+    return this._brief;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

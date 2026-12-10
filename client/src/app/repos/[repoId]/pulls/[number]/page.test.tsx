@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { FindingRecord, PrDetail, PrMeta, Repo, ReviewRecord, SmartDiff } from "@devdigest/shared";
 import { IntlWrapper } from "@/test/intl";
 import { finding } from "@/test/findings";
+import { briefResponse, makeBrief, makeFocus, makeRisk } from "@/test/brief";
+import { mockScrollIntoView, type ScrollMock } from "@/test/scroll";
 import { RepoProvider } from "@/lib/repo-context";
 
 /**
@@ -17,9 +19,9 @@ import { RepoProvider } from "@/lib/repo-context";
  */
 
 // ---- URL state: a tiny store so tab clicks (router.replace) re-render the page ----
-const url = { tab: "diff", listeners: new Set<() => void>() };
-const setTab = (tab: string) => {
-  url.tab = tab;
+const url = { search: "tab=diff", replaced: [] as string[], listeners: new Set<() => void>() };
+const setSearch = (search: string) => {
+  url.search = search;
   url.listeners.forEach((l) => l());
 };
 
@@ -27,18 +29,21 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ repoId: "repo-1", number: "482" }),
   usePathname: () => "/repos/repo-1/pulls/482",
   useRouter: () => ({
-    replace: (href: string) => setTab(new URL(href, "http://x").searchParams.get("tab") ?? "overview"),
+    replace: (href: string) => {
+      url.replaced.push(href);
+      setSearch(new URL(href, "http://x").search.slice(1));
+    },
   }),
   useSearchParams: () => {
-    const tab = React.useSyncExternalStore(
+    const search = React.useSyncExternalStore(
       (cb) => {
         url.listeners.add(cb);
         return () => url.listeners.delete(cb);
       },
-      () => url.tab,
-      () => url.tab,
+      () => url.search,
+      () => url.search,
     );
-    return new URLSearchParams({ tab });
+    return React.useMemo(() => new URLSearchParams(search), [search]);
   },
 }));
 
@@ -125,11 +130,29 @@ const REVIEW: ReviewRecord = {
   findings: FINDINGS,
 };
 
+// A stored brief: a focus item on a changed file (line 12), one on a file outside the PR, a risk with refs.
+const BRIEF = makeBrief({
+  summary: "Adds rate limiting.",
+  risks: {
+    risks: [
+      makeRisk({
+        title: "Config exposes a key",
+        file_refs: ["src/config.ts:11-12", "src/config.ts", "lib/not-in-pr.ts:3"],
+      }),
+    ],
+  },
+  review_focus: [
+    makeFocus({ file: "src/config.ts", line: 12, reason: "hardcoded key lands here" }),
+    makeFocus({ file: "lib/caller-only.ts", line: 4, reason: "caller of a changed symbol" }),
+  ],
+});
+
 function installApi() {
   const state = {
     reviews: [] as ReviewRecord[],
     active: [{ run_id: "run-1", agent_id: "agent-1", agent_name: "Security", ran_at: null }] as unknown[],
     calls: [] as string[],
+    brief: briefResponse(BRIEF),
   };
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -142,6 +165,10 @@ function installApi() {
       if (path === "/repos") return json([REPO]);
       if (path === "/repos/repo-1/pulls") return json([META]);
       if (path === `/pulls/${PR_ID}`) return json(DETAIL);
+      if (path === `/pulls/${PR_ID}/brief`) return json(state.brief);
+      if (path === `/pulls/${PR_ID}/intent`) return json({ intent: null });
+      if (path === `/pulls/${PR_ID}/blast`) return json({ changed_symbols: [], downstream: [], summary: "" });
+      if (path === `/pulls/${PR_ID}/prior-prs`) return json({ history: [] });
       if (path === `/pulls/${PR_ID}/reviews`) return json(state.reviews);
       if (path === `/pulls/${PR_ID}/runs/active`) return json(state.active);
       if (path === `/pulls/${PR_ID}/runs`) return json([]);
@@ -172,7 +199,8 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  url.tab = "diff";
+  url.search = "tab=diff";
+  url.replaced = [];
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
@@ -215,5 +243,115 @@ describe("PR detail page — a finished run updates the Files changed tab (FR-03
     expect(screen.queryByText("Review not run yet — run a review to see findings in the diff")).not.toBeInTheDocument();
     // The smart diff itself was invalidated, not served from the 30s cache.
     await waitFor(() => expect(count(api.calls, `GET /pulls/${PR_ID}/smart-diff`)).toBeGreaterThanOrEqual(2));
+  });
+});
+
+/**
+ * PR detail page — PR Brief navigation into Files changed (spec: specs/pr-brief.md AC-023, AC-024,
+ * AC-031..AC-034, AC-037, AC-038, C-08). The URL (`tab`, `file`, `line`) is the contract between the
+ * Overview tab and the Files changed tab; `router.replace` calls are recorded in `url.replaced`.
+ */
+describe("PR detail page — brief navigation (C-08)", () => {
+  let scroll: ScrollMock;
+  beforeEach(() => {
+    scroll = mockScrollIntoView();
+  });
+  afterEach(() => scroll.restore());
+
+  const TARGET = "/repos/repo-1/pulls/482?tab=diff&file=src%2Fconfig.ts";
+
+  it("a Review focus click replaces the URL with tab=diff, the URL-encoded file and the line in ONE update, then opens Files changed on that line", async () => {
+    installApi();
+    url.search = "tab=overview";
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /hardcoded key lands here/ }));
+
+    expect(url.replaced).toEqual([`${TARGET}&line=12`]);
+    // Files changed is now showing, with the target line marked and scrolled to
+    expect(await screen.findByTestId("smart-diff-groups")).toBeInTheDocument();
+    const marked = await waitFor(() => {
+      const el = document.querySelector("[data-target-line]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(marked).toHaveAttribute("data-target-line", "12");
+    expect(marked).toHaveTextContent("stripeKey: 'sk_live_x',");
+    expect(scroll.scrolled).toContain(marked);
+  });
+
+  it("a risk ref click opens the file at the first line of its range; a bare file ref carries no line param", async () => {
+    installApi();
+    url.search = "tab=overview";
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /Config exposes a key/ }));
+    await user.click(screen.getByRole("button", { name: "src/config.ts:11-12" }));
+    expect(url.replaced).toEqual([`${TARGET}&line=11`]);
+
+    // back on Overview (tab click drops file/line), then the bare ref
+    await user.click(screen.getByRole("button", { name: /Overview/ }));
+    await user.click(await screen.findByRole("button", { name: /Config exposes a key/ }));
+    await user.click(screen.getByRole("button", { name: "src/config.ts" }));
+    expect(url.replaced.at(-1)).toBe(TARGET);
+    expect(new URL(url.replaced.at(-1)!, "http://x").searchParams.has("line")).toBe(false);
+  });
+
+  it("a ref to a file outside the PR's diff shows the message, keeps the Overview tab and does not touch the URL", async () => {
+    installApi();
+    url.search = "tab=overview";
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /caller of a changed symbol/ }));
+    expect(screen.getByTestId("focus-file-not-in-diff")).toHaveTextContent("File not in this PR's diff");
+
+    await user.click(screen.getByRole("button", { name: /Config exposes a key/ }));
+    await user.click(screen.getByRole("button", { name: "lib/not-in-pr.ts:3" }));
+    expect(screen.getByTestId("risk-file-not-in-diff")).toHaveTextContent("File not in this PR's diff");
+
+    expect(url.replaced).toEqual([]);
+    expect(url.search).toBe("tab=overview");
+    expect(screen.queryByTestId("smart-diff-groups")).not.toBeInTheDocument();
+  });
+
+  it("switching tabs drops file and line from the URL so the target does not re-fire", async () => {
+    installApi();
+    url.search = "tab=diff&file=src%2Fconfig.ts&line=12";
+    const user = userEvent.setup();
+    renderPage();
+
+    await waitFor(() => expect(document.querySelector("[data-target-line]")).not.toBeNull());
+    await user.click(screen.getByRole("button", { name: /Overview/ }));
+
+    expect(url.replaced).toEqual(["/repos/repo-1/pulls/482?tab=overview"]);
+
+    await user.click(screen.getByRole("button", { name: /Files changed/ }));
+    expect(await screen.findByTestId("smart-diff-groups")).toBeInTheDocument();
+    expect(url.search).toBe("tab=diff");
+    expect(document.querySelector("[data-target-line]")).toBeNull();
+  });
+
+  it("reads ?file= and ?line= on load: a line beyond the diff shows the notice, a missing or invalid line scrolls to the file only", async () => {
+    installApi();
+    url.search = "tab=diff&file=src%2Fconfig.ts&line=999";
+    renderPage();
+    expect(await screen.findByTestId("target-notice")).toHaveTextContent("Line 999 is not in the diff — showing file");
+    cleanup();
+    scroll.scrolled.length = 0;
+
+    for (const search of ["tab=diff&file=src%2Fconfig.ts", "tab=diff&file=src%2Fconfig.ts&line=abc", "tab=diff&file=src%2Fconfig.ts&line=0"]) {
+      url.search = search;
+      renderPage();
+      await screen.findByTestId("smart-diff-groups");
+      await waitFor(() => expect(scroll.scrolled).toHaveLength(1));
+      expect(scroll.scrolled[0]).toHaveTextContent("src/config.ts");
+      expect(document.querySelector("[data-target-line]")).toBeNull();
+      expect(screen.queryByTestId("target-notice")).not.toBeInTheDocument();
+      cleanup();
+      scroll.scrolled.length = 0;
+    }
   });
 });

@@ -76,6 +76,7 @@ Rules visible in code:
 - **Exception C — executor**: `reviews/service.ts` keeps the public surface; background execution lives in `reviews/run-executor.ts` (`ReviewRunExecutor`).
 - **`modules/intent/`** follows the plain layering: `routes.ts` (`GET /pulls/:id/intent`, `POST /pulls/:id/intent/derive` rate-limited to 10/min, `PUT /pulls/:id/intent`) → `service.ts` (`IntentService`) → `repository.ts` (`IntentRepository`, the only Drizzle in the module: `pr_intent` plus the `kind='intent'` `agent_runs` rows). `helpers.ts` holds the pure parts (reference extraction, confidence, input hash, prompt rendering), `constants.ts` the caps. `IntentService` takes a narrow deps object, not the `Container`. The reviews module reaches it only through the `IntentResolver` port (`intent/types.ts`) via `container.intent`. `pr_intent` queries moved out of `reviews/repository`.
 - **`modules/blast-radius/`** is a routes → service module with no repository of its own: `BlastRadiusService` (`blast-radius/service.ts`) reads the PR, repo and PR files through the narrow `BlastReads` port (satisfied by `container.reviewRepo`, wired in `container.blastRadiusService`, `platform/container.ts`), the index through `RepoIntel`, and GitHub through a lazy `github()` factory. Details: [Blast radius](#blast-radius).
+- **`modules/brief/`** (PR Brief) follows the plain layering: `routes.ts` (`GET /pulls/:id/brief`, `POST /pulls/:id/brief` rate-limited to 10/min, no body) → `service.ts` (`BriefService`) → `repository.ts` (`BriefRepository`, the only Drizzle in the module: `pr_brief` plus the `kind='brief'` `agent_runs` rows). `helpers.ts` holds the pure parts (prompt building under the token budget, ref sanitising, staleness), `constants.ts` the caps. Details: [PR Brief](#pr-brief).
 - `reviews/service.ts:34` builds its own `ReviewRepository` instead of `container.reviewRepo`; both are stateless over the same `db`.
 - Registration is static (`modules/index.ts`) so the same path works under tsx, a bundler and vitest. Job-handler registration happens as a side effect of plugin load: `reposRoutes` calls `registerCloneJobHandler()` (`repos/routes.ts:24`), `repoIntelRoutes` calls `registerIndexJobHandlers()` (`repo-intel/routes.ts:30`, `repo-intel/service.ts:172`).
 
@@ -130,9 +131,9 @@ flowchart TD
   L --> P
 ```
 
-- The classifier call is recorded as an `agent_runs` row with `kind='intent'` and `agent_id` null (`intent/repository.ts` `createIntentRun`). `agent_runs.kind` is `'review' | 'intent'`, default `review` (`db/schema/runs.ts`).
+- The classifier call is recorded as an `agent_runs` row with `kind='intent'` and `agent_id` null (`intent/repository.ts` `createIntentRun`). `agent_runs.kind` is `'review' | 'intent' | 'brief'`, default `review` (`db/schema/runs.ts`); the PR Brief call uses `kind='brief'` the same way (see [PR Brief](#pr-brief)).
 - The run list and the active-run lookup of a PR filter on `kind = 'review'` (`reviews/repository/run.repo.ts:28`, `:54`), so intent runs never appear as agent runs.
-- The PR-list `cost_usd` sums every `done` `agent_runs` row of the PR with a non-null cost and has no `kind` filter (`pulls/routes.ts:138-149`), so intent cost is counted there.
+- The PR-list `cost_usd` sums every `done` `agent_runs` row of the PR with a non-null cost and has no `kind` filter (`pulls/routes.ts:138-149`), so intent and brief cost is counted there.
 - `IntentService.inflight` (a per-PR map of promises) lets a review and a "derive" click on the same PR share one derivation (`intent/service.ts:192`).
 - Stored in `pr_intent` (migration `db/migrations/0016_wild_taskmaster.sql`, schema `db/schema/reviews.ts`): `intent_class`, `rationale`, `confidence`, `sources` (jsonb), `source` (`model` | `user`), `head_sha`, `input_hash`, `provider`, `model`, `run_id` (no FK), `updated_at`; the same migration adds `agent_runs.kind`. The cache key is `(head_sha, input_hash)` (`intent/service.ts:267-274`); `inputHash` covers capped title, description, branch, commits, issues, docs and provider/model, not changed paths or diff stats (`intent/helpers.ts:299`).
 
@@ -239,3 +240,24 @@ flowchart TD
 ### Seed fixtures
 
 `db/seed.ts` adds a repo-intel index fixture for the seeded PR #482 outside the `if (!pr)` block, so re-seeding an existing DB adds it. It is idempotent (`onConflictDoNothing`, and a delete + insert for `references`, which has no unique key). `clonePath` stays null, so blast is served by the persistent path. The fixture: `repo_index_state` `full`; the changed symbol `rateLimit` in `src/middleware/ratelimit.ts`; callers `handleWebhook` (`src/api/public/webhooks.ts`) and `resetBuckets` (`src/jobs/reset-buckets.ts`) plus a same-file reference that only the declaring-file filter removes; endpoint `POST /webhooks/stripe` on the first caller file, cron `0 * * * *` on the second, and `GET /public/status` in `src/api/public/index.ts`, which reaches the second caller only through a `file_edges` importer hop.
+
+## PR Brief
+
+A summary, risk areas and review focus of a PR, produced by one model call and stored per PR. Behaviour of record: [../../specs/pr-brief.md](../../specs/pr-brief.md). `modules/brief/routes.ts`, registered as `brief` in `modules/index.ts`; `:id` is a uuid (`IdParams`) and the workspace comes from `getContext()`. The service is the Container's single instance (`container.briefService`, `platform/container.ts`), built with narrow ports: intent, blast radius and smart diff reads, the enabled agents' attached spec docs (`projectContextService.assembleForRun`), `llm(provider)` and `resolveFeatureModel(ws, 'risk_brief')`.
+
+| Route | Result |
+|-------|--------|
+| `GET /pulls/:id/brief` | `PrBriefResponse` `{ brief, stale }`. Never calls a model. No stored brief, or a stored row that no longer parses as `PrBrief`, is `{ brief: null, stale: false }`; otherwise `stale` is true when the PR's head sha moved since generation (`isStale`, `brief/helpers.ts`) |
+| `POST /pulls/:id/brief` | Generates now (one model call), replaces the stored brief and returns `{ brief, stale: false }`. Rate limit 10 per minute (`routes.ts`) |
+
+Errors: unknown or foreign PR id is 404 `not_found` (`Pull request not found`; `Repository not found` when the repo row is gone). A provider without a key throws `ConfigError`: 500 `config_error`, raised before any run row or model call. A provider failure surfaces as `ExternalServiceError`: 502 `external_service_error` (`platform/errors.ts`). Generation that does not finish in 90 s (`BRIEF_TIMEOUT_MS`, input gathering plus the model call) is 504 `brief_timeout`.
+
+Generation (`BriefService.generate`):
+
+- Overlapping POSTs for one PR share a single in-flight promise (`inflight` map), so the second caller pays nothing.
+- Intent and blast reads are optional (`guarded`: a failure means absent); smart diff is required; spec docs are the union of every enabled agent's docs, agents sorted by name then id. Absent inputs are recorded in `missing_inputs` (`intent`, `blast`, `description`, `specs`).
+- Input is capped (`INPUT_BUDGET` in `brief/constants.ts`: 12 000 tokens total, 6 000 specs, 1 500 description, 150 files, 100 callers, 800 intent). The model sees file path, role and line counts only, never a patch.
+- One `completeStructured` call: schema `PrBriefGenerated`, `maxTokens` 2000, `maxRetries` 1. The output is sanitised against the changed-file paths plus the blast caller paths that were sent (`sanitizeGenerated`); removed refs are counted in `dropped_refs`; risks are capped at 8 and review focus at 10 (`OUTPUT_CAPS`).
+- The result is validated with `PrBrief.safeParse` and upserted into `pr_brief` (one row per PR, keyed by `pr_id`, cascade-deleted with the PR). A failure keeps the previous stored brief.
+- Run row: `createBriefRun` inserts an `agent_runs` row with `kind='brief'`, `agent_id` null, `source='local'`, status `running` just before the model call; `completeBriefRun` closes it as `done` (duration, tokens, cost, `attempts`) or `failed` (error text cut to 500 chars). `agent_runs.attempts` (migration `db/migrations/0018_loose_smiling_tiger.sql`) holds the structured-output attempts of that one call, reprompts included; it is null for review runs and for failed brief runs. A late result after the timeout is not stored and does not touch the run row.
+- Logs (`brief.generated`, `brief.failed`, `brief.unreadable`) carry ids, model and counts, never PR, doc or model text.

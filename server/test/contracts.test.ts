@@ -7,10 +7,14 @@ import {
   Risks,
   PrHistory,
   PrBrief,
+  PrBriefGenerated,
+  PrBriefResponse,
+  ReviewFocusItem,
   PriorPrsResponse,
   SmartDiff,
   Conformance,
-  Onboarding,
+  OnboardingTour,
+  OnboardingResponse,
   EvalRun,
   MemoryItem,
   RunTrace,
@@ -21,6 +25,7 @@ import {
   FEATURE_MODELS,
 } from '@devdigest/shared';
 import { toJsonSchema } from '../src/platform/structured.js';
+import * as t from '../src/db/schema.js';
 
 /**
  * Contract tests — parse/round-trip the fixtures from data.jsx/data2.jsx
@@ -122,18 +127,92 @@ describe('AI contracts parse fixtures', () => {
     expect(d.groups[0]!.role).toBe('core');
   });
 
-  it('Conformance / Onboarding / EvalRun / MemoryItem', () => {
+  it('OnboardingTour / OnboardingResponse (SPEC-02 C-01, C-03)', () => {
+    const tour = {
+      architecture: { summary: 'A small API.', diagram: 'flowchart LR\n  A --> B' },
+      critical_paths: [{ path: 'src/a.ts', reason: 'entry point' }],
+      run_steps: [{ command: 'pnpm dev', source_path: 'package.json' }],
+      reading_path: [{ path: 'src/b.ts', reason: 'next' }],
+      first_tasks: [{ title: 'Fix a TODO', why: 'small', paths: ['src/a.ts'] }],
+      meta: {
+        indexed_sha: 'deadbeef',
+        files_indexed: 12,
+        index_status: 'full',
+        model: 'm',
+        generated_at: '2026-12-06T12:00:00.000Z',
+        setup_sources: ['package.json'],
+      },
+    };
+    expect(OnboardingTour.parse(tour).critical_paths[0]!.path).toBe('src/a.ts');
+    // placeholder sha and no diagram are valid
+    expect(() =>
+      OnboardingTour.parse({
+        ...tour,
+        architecture: { summary: '', diagram: null },
+        meta: { ...tour.meta, indexed_sha: null },
+      }),
+    ).not.toThrow();
+
+    const response = {
+      tour,
+      generation: {
+        status: 'failed',
+        error_code: 'llm_failed',
+        error: 'Model call failed: x',
+        started_at: '2026-12-06T12:00:00.000Z',
+        finished_at: null,
+      },
+      index: { last_indexed_sha: null, files_indexed: 0, status: 'degraded' },
+    };
+    expect(OnboardingResponse.parse(response).generation!.error_code).toBe('llm_failed');
+    expect(() => OnboardingResponse.parse({ tour: null, generation: null, index: response.index })).not.toThrow();
+
+    // the removed pre-SPEC-02 shape is not a tour
+    expect(OnboardingTour.safeParse({ sections: [{ kind: 'architecture', title: 'T', body: 'b', links: [] }] }).success).toBe(false);
+  });
+
+  it('OnboardingTour rejects over-limit content (C-03 limits)', () => {
+    const base = {
+      architecture: { summary: 's', diagram: null },
+      critical_paths: [],
+      run_steps: [],
+      reading_path: [],
+      first_tasks: [],
+      meta: {
+        indexed_sha: null,
+        files_indexed: 0,
+        index_status: 'full',
+        model: 'm',
+        generated_at: 'x',
+        setup_sources: [],
+      },
+    };
+    const item = (i: number) => ({ path: `f${i}.ts`, reason: 'r' });
+    const task = (paths: string[]) => ({ title: 't', why: 'w', paths });
+    const bad = (over: object) => OnboardingTour.safeParse({ ...base, ...over }).success;
+
+    expect(bad({})).toBe(true);
+    expect(bad({ architecture: { summary: 's'.repeat(1500), diagram: null } })).toBe(true);
+    expect(bad({ architecture: { summary: 's'.repeat(1501), diagram: null } })).toBe(false);
+    expect(bad({ critical_paths: [{ path: 'a.ts', reason: 'r'.repeat(161) }] })).toBe(false);
+    expect(bad({ critical_paths: Array.from({ length: 8 }, (_, i) => item(i)) })).toBe(true);
+    expect(bad({ critical_paths: Array.from({ length: 9 }, (_, i) => item(i)) })).toBe(false);
+    expect(bad({ reading_path: Array.from({ length: 11 }, (_, i) => item(i)) })).toBe(false);
+    expect(bad({ run_steps: Array.from({ length: 13 }, () => ({ command: 'c', source_path: 'p' })) })).toBe(false);
+    expect(bad({ first_tasks: Array.from({ length: 6 }, () => task(['a.ts'])) })).toBe(false);
+    expect(bad({ first_tasks: [task([])] })).toBe(false);
+    expect(bad({ first_tasks: [task(['a', 'b', 'c', 'd'])] })).toBe(false);
+    expect(bad({ first_tasks: [{ title: 't'.repeat(81), why: 'w', paths: ['a'] }] })).toBe(false);
+    expect(bad({ meta: { ...base.meta, index_status: 'weird' } })).toBe(false);
+  });
+
+  it('Conformance / EvalRun / MemoryItem', () => {
     expect(() =>
       Conformance.parse({
         spec_id: 's1',
         spec_title: 'Spec',
         items: [{ requirement: 'r', status: 'implemented' }],
         completeness_pct: 80,
-      }),
-    ).not.toThrow();
-    expect(() =>
-      Onboarding.parse({
-        sections: [{ kind: 'architecture', title: 'T', body: 'b', links: [] }],
       }),
     ).not.toThrow();
     expect(() =>
@@ -174,6 +253,71 @@ describe('AI contracts parse fixtures', () => {
     // Traces persisted before skills existed have no skills_used → defaults to [].
     expect(trace.skills_used).toEqual([]);
   });
+});
+
+describe('RunTrace project_context (SPEC-01, C-06, AC-086)', () => {
+  const base = {
+    config: { agent: 'A', model: 'm', source: 'local' },
+    stats: { duration_ms: 1, tokens_in: 1, tokens_out: 1, cost_usd: 0, findings: 0, grounding: '0/0 passed' },
+    prompt_assembly: { system: 's', user: 'u' },
+    tool_calls: [],
+    raw_output: '{}',
+    memory_pulled: [],
+    specs_read: [],
+    log: [],
+  };
+
+  it('parses a trace stored before project context existed, leaving the fields absent', () => {
+    const trace = RunTrace.parse(base);
+    expect(trace.project_context).toBeUndefined();
+    expect(trace.project_context_tokens).toBeUndefined();
+  });
+
+  it('parses entries carrying every status, both source kinds and an optional reason', () => {
+    const statuses = ['included', 'truncated', 'missing', 'unreadable', 'skipped_budget'] as const;
+    const trace = RunTrace.parse({
+      ...base,
+      project_context: statuses.map((status, i) => ({
+        path: `docs/${status}.md`,
+        sources: i % 2 === 0 ? [{ kind: 'agent' }] : [{ kind: 'agent' }, { kind: 'skill', id: 's1', name: 'sec' }],
+        tokens: status === 'included' || status === 'truncated' ? 100 : 0,
+        status,
+        ...(status === 'unreadable' ? { reason: 'not_utf8' } : {}),
+      })),
+      project_context_tokens: 200,
+    });
+    expect(trace.project_context!.map((e) => e.status)).toEqual([...statuses]);
+    expect(trace.project_context![3]!.reason).toBe('not_utf8');
+    expect(trace.project_context![1]!.sources[1]).toEqual({ kind: 'skill', id: 's1', name: 'sec' });
+    expect(trace.project_context_tokens).toBe(200);
+  });
+
+  it('rejects an unknown status and a negative token count', () => {
+    const entry = { path: 'docs/a.md', sources: [{ kind: 'agent' }], tokens: 1, status: 'included' };
+    expect(RunTrace.safeParse({ ...base, project_context: [{ ...entry, status: 'weird' }] }).success).toBe(false);
+    expect(RunTrace.safeParse({ ...base, project_context: [{ ...entry, tokens: -1 }] }).success).toBe(false);
+    expect(RunTrace.safeParse({ ...base, project_context: [{ ...entry, sources: [{ kind: 'skill' }] }] }).success).toBe(false);
+  });
+});
+
+/** A stored PR brief as the API serves it (SPEC-03 C-02). */
+const validBrief = (over: Record<string, unknown> = {}) => ({
+  summary: 'Adds a limiter.',
+  risks: { risks: [{ kind: 'security', title: 'T', explanation: 'E', severity: 'high', file_refs: ['a.ts:1-3'] }] },
+  review_focus: [{ file: 'a.ts', line: 1, reason: 'start here' }],
+  intent: { intent: 'x', in_scope: ['a'], out_of_scope: ['b'] },
+  blast: null,
+  history: null,
+  head_sha: 'a1b2c3d4',
+  generated_at: '2026-12-06T09:00:00.000Z',
+  model: 'gpt-4.1',
+  provider: 'openai',
+  tokens_in: 2400,
+  tokens_out: 410,
+  cost_usd: 0.014,
+  missing_inputs: ['blast'],
+  dropped_refs: 0,
+  ...over,
 });
 
 describe('BlastRadius additive fields + PriorPrsResponse (blast-radius FR-001, FR-003)', () => {
@@ -252,14 +396,10 @@ describe('BlastRadius additive fields + PriorPrsResponse (blast-radius FR-001, F
   });
 
   it('PrBrief with a legacy blast still parses; so does one with an extended blast', () => {
-    const brief = {
-      intent: { intent: 'x', in_scope: ['a'], out_of_scope: ['b'] },
-      risks: { risks: [] },
-      history: { history },
-    };
+    const brief = validBrief({ history: { history } });
     expect(PrBrief.safeParse({ ...brief, blast: legacyBlast }).success).toBe(true);
     const extended = PrBrief.parse({ ...brief, blast: extendedBlast });
-    expect(extended.blast.reason).toBe('index_partial');
+    expect(extended.blast?.reason).toBe('index_partial');
   });
 
   it('PriorPrsResponse parses with and without degraded/reason', () => {
@@ -356,6 +496,93 @@ describe('feature-model registry: review_intent', () => {
       label: 'PR Intent (classifier)',
       defaultProvider: 'openrouter',
       defaultModel: 'deepseek/deepseek-v4-flash',
+    });
+  });
+});
+
+describe('PR Brief contracts (SPEC-03 C-01..C-06)', () => {
+  const generated = {
+    summary: 'Adds a limiter.',
+    risks: [{ kind: 'security', title: 'T', explanation: 'E', severity: 'medium', file_refs: ['a.ts', 'a.ts:12', 'a.ts:12-18'] }],
+    review_focus: [{ file: 'a.ts', line: 12, reason: 'start here' }],
+  };
+
+  it('C-01: PrBriefGenerated accepts the model output shape (refs as path | path:line | path:start-end)', () => {
+    expect(PrBriefGenerated.parse(generated)).toEqual(generated);
+    expect(PrBriefGenerated.safeParse({ summary: 's', risks: [], review_focus: [] }).success).toBe(true);
+  });
+
+  it('C-01: PrBriefGenerated rejects a missing summary, an unknown severity and a non-integer line', () => {
+    const { summary: _summary, ...noSummary } = generated;
+    expect(PrBriefGenerated.safeParse(noSummary).success).toBe(false);
+    expect(
+      PrBriefGenerated.safeParse({ ...generated, risks: [{ ...generated.risks[0], severity: 'critical' }] }).success,
+    ).toBe(false);
+    expect(
+      PrBriefGenerated.safeParse({ ...generated, review_focus: [{ file: 'a.ts', line: 1.5, reason: 'r' }] }).success,
+    ).toBe(false);
+    expect(PrBriefGenerated.safeParse({ ...generated, review_focus: [{ file: 'a.ts', reason: 'r' }] }).success).toBe(false);
+  });
+
+  it('C-01: the model-facing schema is strict-json-schema safe (no length/size keywords) and has exactly summary, risks, review_focus', () => {
+    const { schema } = toJsonSchema(PrBriefGenerated, 'PrBriefGenerated');
+    const text = JSON.stringify(schema);
+    for (const keyword of ['minLength', 'maxLength', 'minItems', 'maxItems', 'minimum', 'maximum']) {
+      expect(text).not.toContain(`"${keyword}"`);
+    }
+    expect(Object.keys((schema as { properties: object }).properties).sort()).toEqual(['review_focus', 'risks', 'summary']);
+  });
+
+  it('C-02: PrBrief parses the stored shape, with nullable intent, blast and history', () => {
+    const full = PrBrief.parse(validBrief());
+    expect(full.head_sha).toBe('a1b2c3d4');
+    expect(full.review_focus[0]).toEqual({ file: 'a.ts', line: 1, reason: 'start here' });
+
+    expect(PrBrief.safeParse(validBrief({ intent: null, blast: null, history: null, cost_usd: null })).success).toBe(true);
+    expect(PrBrief.safeParse(validBrief({ missing_inputs: ['intent', 'blast', 'description', 'specs'] })).success).toBe(true);
+    expect(PrBrief.safeParse(validBrief({ history: { history: [{ pr_number: 401, title: 't', merged_at: '2026-03-18', author: 'a', files_overlap: [], notes: '' }] } })).success).toBe(true);
+  });
+
+  it('C-02: PrBrief rejects a focus line below 1, a negative dropped_refs, non-integer tokens, an unknown missing input and a missing head_sha', () => {
+    expect(PrBrief.safeParse(validBrief({ review_focus: [{ file: 'a.ts', line: 0, reason: 'r' }] })).success).toBe(false);
+    expect(ReviewFocusItem.safeParse({ file: 'a.ts', line: 0, reason: 'r' }).success).toBe(false);
+    expect(ReviewFocusItem.safeParse({ file: 'a.ts', line: 1, reason: 'r' }).success).toBe(true);
+    expect(PrBrief.safeParse(validBrief({ dropped_refs: -1 })).success).toBe(false);
+    expect(PrBrief.safeParse(validBrief({ tokens_in: 1.5 })).success).toBe(false);
+    expect(PrBrief.safeParse(validBrief({ missing_inputs: ['history'] })).success).toBe(false);
+    const { head_sha: _h, ...noHead } = validBrief();
+    expect(PrBrief.safeParse(noHead).success).toBe(false);
+  });
+
+  it('C-02: the pre-brief shape (intent, blast, risks, history only) no longer parses, so an old stored row reads as "no brief"', () => {
+    const legacy = {
+      intent: { intent: 'x', in_scope: [], out_of_scope: [] },
+      blast: { changed_symbols: [], downstream: [], summary: 's' },
+      risks: { risks: [] },
+      history: { history: [] },
+    };
+    expect(PrBrief.safeParse(legacy).success).toBe(false);
+  });
+
+  it('C-03/C-04: PrBriefResponse is { brief, stale } and allows brief null', () => {
+    expect(PrBriefResponse.parse({ brief: null, stale: false })).toEqual({ brief: null, stale: false });
+    const withBrief = PrBriefResponse.parse({ brief: validBrief(), stale: true });
+    expect(withBrief.stale).toBe(true);
+    expect(withBrief.brief?.model).toBe('gpt-4.1');
+    expect(PrBriefResponse.safeParse({ brief: null }).success).toBe(false);
+    expect(PrBriefResponse.safeParse({ stale: false }).success).toBe(false);
+  });
+
+  it('C-06: agent_runs accepts kind "brief" and has a nullable integer attempts column', () => {
+    expect(t.agentRuns.kind.enumValues).toEqual(expect.arrayContaining(['review', 'intent', 'brief']));
+    expect(t.agentRuns.attempts.notNull).toBe(false);
+    expect(t.agentRuns.attempts.dataType).toBe('number');
+  });
+
+  it('the risk_brief feature model exists with the documented default (openai gpt-4.1)', () => {
+    expect(FEATURE_MODELS.find((f) => f.id === 'risk_brief')).toMatchObject({
+      defaultProvider: 'openai',
+      defaultModel: 'gpt-4.1',
     });
   });
 });

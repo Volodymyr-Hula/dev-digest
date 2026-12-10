@@ -243,11 +243,56 @@ export const SmartDiff = z.object({
 });
 export type SmartDiff = z.infer<typeof SmartDiff>;
 
-// ---- Composed PR Brief (pr_brief.json) ----
+// ---- PR Brief: model output (no min/max: strict json_schema; caps applied in code) ----
+export const ReviewFocusGenerated = z.object({
+  file: z.string(),
+  /** Clamped to >= 1 in code. */
+  line: z.number().int(),
+  reason: z.string(),
+});
+export type ReviewFocusGenerated = z.infer<typeof ReviewFocusGenerated>;
+
+export const PrBriefGenerated = z.object({
+  summary: z.string(),
+  /** file_refs: "path" | "path:line" | "path:start-end". */
+  risks: z.array(Risk),
+  review_focus: z.array(ReviewFocusGenerated),
+});
+export type PrBriefGenerated = z.infer<typeof PrBriefGenerated>;
+
+// ---- Composed PR Brief (pr_brief.json, served by GET/POST /pulls/:id/brief) ----
+export const ReviewFocusItem = z.object({
+  file: z.string(),
+  line: z.number().int().min(1),
+  reason: z.string(),
+});
+export type ReviewFocusItem = z.infer<typeof ReviewFocusItem>;
+
+export const BriefMissingInput = z.enum(['intent', 'blast', 'description', 'specs']);
+export type BriefMissingInput = z.infer<typeof BriefMissingInput>;
+
 export const PrBrief = z.object({
-  intent: Intent,
-  blast: BlastRadius,
+  summary: z.string(),
   risks: Risks,
-  history: PrHistory,
+  review_focus: z.array(ReviewFocusItem),
+  intent: Intent.nullable(),
+  blast: BlastRadius.nullable(),
+  history: PrHistory.nullable(),
+  head_sha: z.string(),
+  /** ISO timestamp. */
+  generated_at: z.string(),
+  model: z.string(),
+  provider: z.string(),
+  tokens_in: z.number().int(),
+  tokens_out: z.number().int(),
+  cost_usd: z.number().nullable(),
+  missing_inputs: z.array(BriefMissingInput),
+  dropped_refs: z.number().int().min(0),
 });
 export type PrBrief = z.infer<typeof PrBrief>;
+
+export const PrBriefResponse = z.object({
+  brief: PrBrief.nullable(),
+  stale: z.boolean(),
+});
+export type PrBriefResponse = z.infer<typeof PrBriefResponse>;

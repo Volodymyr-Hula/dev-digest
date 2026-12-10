@@ -17,6 +17,8 @@ export function SmartDiffGroup({
   files,
   findingFileCount,
   defaultOpen,
+  forceOpen = false,
+  target,
   commenting,
   findings,
 }: {
@@ -28,11 +30,19 @@ export function SmartDiffGroup({
   /** Number of files in this group with at least one finding; 0 hides the counter. */
   findingFileCount: number;
   defaultOpen: boolean;
+  /** The group holds the navigation target: open it regardless of `defaultOpen`. */
+  forceOpen?: boolean;
+  /** Navigation target (file + optional line) passed down to the file cards. */
+  target?: { file: string; line: number | null };
   commenting?: DiffCommentApi;
   findings?: DiffFindingApi;
 }) {
   const t = useTranslations("prReview.smartDiff");
-  const [open, setOpen] = React.useState(defaultOpen);
+  const [open, setOpen] = React.useState(defaultOpen || forceOpen);
+  // A target that arrives after mount (URL change) opens a collapsed group too.
+  React.useEffect(() => {
+    if (forceOpen) setOpen(true);
+  }, [forceOpen]);
 
   return (
     <div style={s.wrap}>
@@ -57,7 +67,7 @@ export function SmartDiffGroup({
         )}
         <span style={s.filesCount}>{t("groupFiles", { count: files.length })}</span>
       </button>
-      {open && <DiffViewer files={files} commenting={commenting} findings={findings} />}
+      {open && <DiffViewer files={files} commenting={commenting} findings={findings} target={target} />}
     </div>
   );
 }

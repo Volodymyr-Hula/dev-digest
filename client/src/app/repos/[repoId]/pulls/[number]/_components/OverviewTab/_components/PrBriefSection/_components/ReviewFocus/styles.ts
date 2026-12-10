@@ -1,0 +1,47 @@
+import type { CSSProperties } from "react";
+
+export const s = {
+  block: {
+    border: "1px solid var(--border)",
+    borderRadius: 8,
+    background: "var(--bg-elevated)",
+    padding: 14,
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+  } satisfies CSSProperties,
+  header: { display: "flex", alignItems: "center", gap: 8 } satisfies CSSProperties,
+  blockTitle: {
+    fontSize: 12,
+    fontWeight: 700,
+    letterSpacing: "0.05em",
+    textTransform: "uppercase",
+    color: "var(--text-muted)",
+  } satisfies CSSProperties,
+  muted: { fontSize: 12.5, color: "var(--text-muted)" } satisfies CSSProperties,
+  list: { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 } satisfies CSSProperties,
+  item: {
+    display: "block",
+    width: "100%",
+    padding: "6px 8px",
+    background: "transparent",
+    border: "none",
+    borderRadius: 6,
+    cursor: "pointer",
+    textAlign: "left",
+    font: "inherit",
+    fontSize: 13,
+    color: "var(--text-secondary)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  } satisfies CSSProperties,
+  ref: { color: "var(--accent-text)" } satisfies CSSProperties,
+  notice: {
+    padding: "8px 10px",
+    borderRadius: 6,
+    background: "var(--warn-bg)",
+    color: "var(--text-secondary)",
+    fontSize: 12.5,
+  } satisfies CSSProperties,
+} as const;

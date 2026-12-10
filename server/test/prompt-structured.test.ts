@@ -16,7 +16,7 @@ describe('prompt assembly + injection hardening', () => {
       system: 'You are a reviewer.',
       skills: ['## secret-gate\nDetect sk_live'],
       memory: ['Do not flag try/catch around JSON.parse'],
-      specs: ['# Security baseline\nNo secrets in code.'],
+      specs: [{ path: 'specs/security.md', content: '# Security baseline\nNo secrets in code.' }],
       diff: '@@ -1 +1 @@\n+ stripeKey',
       task: "Review PR #482 'rate limit'",
     });
@@ -26,6 +26,12 @@ describe('prompt assembly + injection hardening', () => {
     expect(assembly.skills).toContain('secret-gate');
     expect(messages[1]!.content).toContain('## Diff to review');
     expect(messages[1]!.content).toContain('<untrusted source="diff">');
+    // attached project docs render as a labelled block with a path line
+    expect(messages[1]!.content).toContain('## Project context');
+    expect(messages[1]!.content).toContain(
+      '<untrusted source="project-doc-1">\npath: specs/security.md\n# Security baseline',
+    );
+    expect(assembly.specs).toContain('path: specs/security.md');
   });
 });
 
