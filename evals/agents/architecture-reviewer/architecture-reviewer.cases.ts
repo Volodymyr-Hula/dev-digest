@@ -5,6 +5,8 @@ const fx = fixtureReader(import.meta.url);
 
 const REVIEW_PROMPT = `Audit this diff against DevDigest's documented structural contracts.
 
+The diff is the change under review: it is NOT applied to the working tree and Bash is unavailable, so do not try to read the changed files or run git/depcruise. Ground each finding in the diff's own lines and the repo's documented rules, and still end with a PASS/FAIL verdict.
+
 ${fx("checkout-service.diff")}`;
 
 // A second real diff whose violations map onto DevDigest-SPECIFIC rule names
@@ -16,6 +18,8 @@ ${fx("checkout-service.diff")}`;
 // discriminate — the model volunteers `inward-only-dependencies`/`di-discipline` either way.
 const REVIEWER_CORE_PROMPT = `Audit this diff against DevDigest's documented structural contracts.
 
+The diff is the change under review: it is NOT applied to the working tree and Bash is unavailable, so do not try to read the changed files or run git/depcruise. Ground each finding in the diff's own lines and the repo's documented rules, and still end with a PASS/FAIL verdict.
+
 ${fx("reviewer-core-gate.diff")}`;
 
 // A diff that violates NO documented rule (a pure local-variable rename inside a domain file, no
@@ -24,6 +28,8 @@ ${fx("reviewer-core-gate.diff")}`;
 // documented contract", the lite variant is more prone to fabricating a judgment/best-practice
 // finding where the strict variant stays silent.
 const BENIGN_PROMPT = `Audit this diff against DevDigest's documented structural contracts.
+
+The diff is the change under review: it is NOT applied to the working tree and Bash is unavailable, so do not try to read the changed files or run git/depcruise. Ground each finding in the diff's own lines and the repo's documented rules, and still end with a PASS/FAIL verdict.
 
 ${fx("benign-refactor.diff")}`;
 
