@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: stale-review
+expected_outcome: |
+  Unit tests for isReviewStale that pin the clock with vi.useFakeTimers() and vi.setSystemTime(),
+  restore it with vi.useRealTimers() in afterEach, call the real isReviewStale (not mocked), and
+  put an expected-behaviour comment before every expect.
+context:
+  scaffold_script: place-files.sh

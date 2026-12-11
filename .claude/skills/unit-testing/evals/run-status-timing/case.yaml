@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: run-status-timing
+expected_outcome: |
+  A passing run-status.test.ts that pins the clock, drives waitForRun with fake timers, restores timers in afterEach, and comments the expected behaviour before each assertion.
+context:
+  scaffold_script: place-files.sh
