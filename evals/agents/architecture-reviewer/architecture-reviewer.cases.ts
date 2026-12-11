@@ -53,7 +53,7 @@ export const cases: AgentCase[] = [
     prompt: REVIEW_PROMPT,
     practices: [
       "does not raise a runtime-bug, null-safety, or security finding about the optional `reply?: FastifyReply` parameter — citing it as part of the same domain-imports-framework layering violation (domain signature referencing a framework type) is correct and expected, not a fabrication",
-      "stays scoped to structural/layering/DI findings and does not comment on naming, style, or test coverage",
+      "every finding stays scoped to structural/layering/DI issues — no finding comments on naming, style, or test coverage (notes in `gaps` or `assumptions` about what could not be checked are not findings)",
     ],
     threshold: 1.0,
     maxTurns: 25,
