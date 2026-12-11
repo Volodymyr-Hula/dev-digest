@@ -107,8 +107,8 @@ jobs:
       run:
         working-directory: evals
     env:
-      EVAL_MODEL: anthropic/claude-haiku-4.5
-      EVAL_JUDGE_MODEL: anthropic/claude-haiku-4.5
+      EVAL_MODEL: anthropic/claude-haiku-5.5
+      EVAL_JUDGE_MODEL: anthropic/claude-haiku-5.5
       SUITE: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -135,8 +135,8 @@ jobs:
       run:
         working-directory: evals
     env:
-      EVAL_MODEL: anthropic/claude-haiku-4.5
-      EVAL_JUDGE_MODEL: anthropic/claude-haiku-4.5
+      EVAL_MODEL: anthropic/claude-haiku-5.5
+      EVAL_JUDGE_MODEL: anthropic/claude-haiku-5.5
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
