@@ -1,0 +1,151 @@
+# evals suite — model-backed evals of the Claude Code harness (evals/, @devdigest/evals).
+# `changes` maps the PR's changed files onto eval suites (evals/scripts/ci-detect.mjs);
+# `skills` and `agents` run only the changed artifacts' evals and block the PR;
+# `workflow` (live harness, behaviour-shaped) runs non-blocking. A manual run evaluates
+# every skill and agent that has evals, plus the workflow tier.
+# Models go through OpenRouter (secret OPENROUTER_API_KEY), no LiteLLM proxy needed:
+# the content tier calls OpenRouter directly, and anthropic/* slugs are served by its
+# Anthropic-compatible endpoint for the tool tiers. Uses pnpm 10 (pnpm-lock.yaml).
+name: evals
+
+on:
+  pull_request:
+    paths:
+      - '.claude/**'
+      - 'CLAUDE.md'
+      - 'evals/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EVAL_BACKEND: openrouter
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+
+jobs:
+  changes:
+    name: detect changed skills and agents
+    runs-on: ubuntu-latest
+    outputs:
+      skills: ${{ steps.detect.outputs.skills }}
+      agents: ${{ steps.detect.outputs.agents }}
+      run_workflow: ${{ steps.detect.outputs.run_workflow }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: List changed files
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            git diff --name-only "$BASE_SHA...$HEAD_SHA" > changed.txt
+          else
+            # Manual run: treat every tracked harness file as changed → all suites with evals.
+            git ls-files .claude CLAUDE.md evals > changed.txt
+          fi
+          echo "changed files: $(wc -l < changed.txt)"
+
+      - name: Detect eval suites
+        id: detect
+        run: CHANGED_FILES="$(cat changed.txt)" node evals/scripts/ci-detect.mjs
+
+  skills:
+    name: skill evals (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.skills != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.changes.outputs.skills) }}
+    defaults:
+      run:
+        working-directory: evals
+    env:
+      EVAL_MODEL: deepseek/deepseek-chat
+      EVAL_JUDGE_MODEL: deepseek/deepseek-chat
+      SUITE: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: evals/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run "skills/$SUITE"
+
+  agents:
+    name: agent evals (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.agents != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # Tool tiers on OpenRouter get throttled under load — one agent at a time.
+      max-parallel: 1
+      matrix:
+        name: ${{ fromJSON(needs.changes.outputs.agents) }}
+    defaults:
+      run:
+        working-directory: evals
+    env:
+      EVAL_MODEL: anthropic/claude-haiku-4.5
+      EVAL_JUDGE_MODEL: anthropic/claude-haiku-4.5
+      SUITE: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: evals/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run "agents/$SUITE"
+
+  workflow:
+    name: workflow evals (non-blocking)
+    needs: changes
+    if: needs.changes.outputs.run_workflow == 'true'
+    runs-on: ubuntu-latest
+    # Activation/dispatch cases are behaviour-shaped and flaky on cheap models: report, don't gate.
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: evals
+    env:
+      EVAL_MODEL: anthropic/claude-haiku-4.5
+      EVAL_JUDGE_MODEL: anthropic/claude-haiku-4.5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: evals/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm eval:workflow
