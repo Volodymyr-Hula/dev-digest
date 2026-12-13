@@ -134,6 +134,27 @@
       "when": 1796570866551,
       "tag": "0018_loose_smiling_tiger",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797166386070,
+      "tag": "0019_spotty_black_bird",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797166392822,
+      "tag": "0020_sticky_sersi",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797166551143,
+      "tag": "0021_goofy_sauron",
+      "breakpoints": true
     }
   ]
 }

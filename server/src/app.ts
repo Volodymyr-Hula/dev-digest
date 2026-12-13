@@ -11,6 +11,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { safeDbError } from './platform/db-error.js';
 import { loadConfig, type AppConfig } from './platform/config.js';
 import { createDb, type Db } from './db/client.js';
 import { Container, type ContainerOverrides } from './platform/container.js';
@@ -83,6 +84,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     if (reaped > 0) app.log.info({ reaped }, 'reaped stale running agent_runs on boot');
   } catch (err) {
     app.log.warn({ err: (err as Error).message }, 'stale-run reaping failed (non-fatal)');
+  }
+  // Same rule for eval runs; separate, so one failing reaper does not skip the other.
+  try {
+    const reaped = await container.evalsService.reapStaleRuns();
+    if (reaped > 0) app.log.info({ reaped }, 'reaped stale running eval_runs on boot');
+  } catch (err) {
+    app.log.warn({ err: (err as Error).message }, 'stale eval-run reaping failed (non-fatal)');
   }
 
   // Security headers (X-Content-Type-Options, X-Frame-Options, …). The API
@@ -168,6 +176,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       reply.status(err.statusCode).send({
         error: { code: err.code, message: err.message, details: err.details },
       });
+      return;
+    }
+    // A failed query: its message carries every bound parameter (diffs, prompts).
+    const dbError = safeDbError(err);
+    if (dbError) {
+      app.log.error({ err: dbError }, 'database query failed');
+      reply.status(500).send({ error: { code: 'internal_error', message: 'Internal error' } });
       return;
     }
     app.log.error(err);

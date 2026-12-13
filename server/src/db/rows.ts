@@ -20,3 +20,7 @@ export type SkillRow = typeof t.skills.$inferSelect;
 export type SkillVersionRow = typeof t.skillVersions.$inferSelect;
 export type ConventionRow = typeof t.conventions.$inferSelect;
 export type JobRow = typeof t.jobs.$inferSelect;
+export type EvalCaseRow = typeof t.evalCases.$inferSelect;
+export type EvalRunRow = typeof t.evalRuns.$inferSelect;
+export type EvalRunResultRow = typeof t.evalRunResults.$inferSelect;
+export type { EvalCaseSnapshot } from './schema/eval.js';

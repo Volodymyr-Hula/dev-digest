@@ -6,6 +6,7 @@ import type {
   CodeIndex,
   Embedder,
   LLMProvider,
+  Provider,
   FeatureModelChoice,
   FeatureModelId,
 } from '@devdigest/shared';
@@ -46,6 +47,8 @@ import { OnboardingRepository } from '../modules/onboarding/repository.js';
 import { OnboardingService } from '../modules/onboarding/service.js';
 import { BriefRepository } from '../modules/brief/repository.js';
 import { BriefService } from '../modules/brief/service.js';
+import { EvalsRepository } from '../modules/evals/repository.js';
+import { EvalsService } from '../modules/evals/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -106,6 +109,7 @@ export class Container {
   private _projectContext?: ProjectContextService;
   private _onboarding?: OnboardingService;
   private _brief?: BriefService;
+  private _evals?: EvalsService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -259,6 +263,17 @@ export class Container {
       },
     });
     return this._brief;
+  }
+
+  /** The agent-evals service: lazy, cached, narrow deps (the LLM resolved at use time). */
+  get evalsService(): EvalsService {
+    this._evals ??= new EvalsService({
+      repo: new EvalsRepository(this.db),
+      reviews: this.reviewRepo,
+      // A run stores the agent's provider as text; the column's enum is the source.
+      llm: (provider) => this.llm(provider as Provider),
+    });
+    return this._evals;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

@@ -118,6 +118,11 @@ export class ReviewRepository {
     return reviewRepo.findingContext(this.db, findingId);
   }
 
+  /** finding id → id of the eval case made from it (findings without one are absent). */
+  evalCaseIdsByFinding(findingIds: string[]): Promise<Map<string, string>> {
+    return reviewRepo.evalCaseIdsByFinding(this.db, findingIds);
+  }
+
   setFindingAccepted(findingId: string, at: Date | null): Promise<FindingRow | undefined> {
     return reviewRepo.setFindingAccepted(this.db, findingId, at);
   }
