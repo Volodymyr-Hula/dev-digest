@@ -36,3 +36,26 @@ describe("sidebar entry for the Onboarding Tour (AC-090, AC-091)", () => {
     expect(activeKeyFor(href)).toBe(item.key);
   });
 });
+
+describe("sidebar entry for the Eval Dashboard (AC-130)", () => {
+  it("is listed in the SKILLS LAB section as \"Eval Dashboard\", links to /eval and is the key the active matcher returns", () => {
+    const lab = NAV.find((g) => g.section === "SKILLS LAB")!;
+    const item = lab.items.find((i) => i.label === "Eval Dashboard");
+
+    // The item exists in the Skills Lab section and not in another one.
+    expect(item).toBeDefined();
+    expect(NAV.filter((g) => g.items.some((i) => i.label === "Eval Dashboard")).map((g) => g.section)).toEqual(["SKILLS LAB"]);
+    // It is a workspace-level page: its link needs no repository.
+    expect(resolveHref(item!.href, "r1")).toBe("/eval");
+    // Clicking it lands on a path the matcher maps back to the same item.
+    expect(activeKeyFor("/eval")).toBe(item!.key);
+  });
+
+  it("keeps the item active on an agent's dashboard page and does not steal other pages", () => {
+    // /eval/<agentId> is a child of the dashboard.
+    expect(activeKeyFor("/eval/agent-1")).toBe("eval");
+    // The agent editor (with its Evals tab) stays under Agents.
+    expect(activeKeyFor("/agents/agent-1")).toBe("agents");
+    expect(activeKeyFor("/repos/r1/pulls/12")).toBe("pulls");
+  });
+});
