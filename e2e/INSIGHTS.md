@@ -14,6 +14,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
+- **Click a link with `find text <text> click` (`--exact` in the sidebar), not `find role link click --name …`** — the role form failed for both a nav link and an `aria-label` link, while `find role button … --name` works. Evidence: `✗ … Command failed: agent-browser find role link click --name Eval Dashboard`; `flows/14-agent-evals.flow.json`. (2026-12-13)
 - Matching `wait --text` against CSS-uppercased text → promoted to [specs/flow-format.md](specs/flow-format.md) F8. Evidence: `specs/flow-format.md:42`. (2026-11-20)
 
 ## Recurring Errors & Fixes
@@ -23,6 +24,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-13 — agent evals flow 14 → link locator rule.
 - 2026-12-06 — PR Brief flow 13 + flow 09 fix; full-run 429s fixed by `RATE_LIMIT_MAX` in `scripts/e2e.sh` → scroll-the-control rule.
 - 2026-11-20 — self-check fixes → `file:line` evidence on all entries; agent-browser fix extended with `AGENT_BROWSER_BIN`.
 - 2026-11-20 — dedupe → promoted the CSS-uppercase entry to `specs/flow-format.md` F8.
