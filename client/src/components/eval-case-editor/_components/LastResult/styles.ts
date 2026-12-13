@@ -1,0 +1,45 @@
+import type { CSSProperties } from "react";
+
+/** Co-located styles for LastResult. */
+export const s = {
+  box: (tone: string): CSSProperties => ({
+    border: "1px solid var(--border)",
+    borderLeft: `3px solid ${tone}`,
+    borderRadius: 8,
+    background: "var(--bg-surface)",
+    padding: "12px 14px",
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+  }),
+  head: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, fontSize: 13 } satisfies CSSProperties,
+  status: (tone: string): CSSProperties => ({ fontWeight: 700, color: tone }),
+  meta: { color: "var(--text-secondary)" } satisfies CSSProperties,
+  stale: { color: "var(--warn)", fontWeight: 600 } satisfies CSSProperties,
+  error: { color: "var(--crit)", fontSize: 13, lineHeight: 1.45, overflowWrap: "anywhere" } satisfies CSSProperties,
+  none: { color: "var(--text-muted)", fontSize: 13 } satisfies CSSProperties,
+  trial: { display: "flex", flexDirection: "column", gap: 8 } satisfies CSSProperties,
+  trialTitle: { fontSize: 12, fontWeight: 600, color: "var(--text-muted)" } satisfies CSSProperties,
+  list: { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 } satisfies CSSProperties,
+  finding: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    padding: "8px 10px",
+    borderRadius: 6,
+    background: "var(--bg-elevated)",
+    border: "1px solid var(--border)",
+    minWidth: 0,
+  } satisfies CSSProperties,
+  findingHead: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 } satisfies CSSProperties,
+  location: { fontSize: 12, color: "var(--text-secondary)", overflowWrap: "anywhere" } satisfies CSSProperties,
+  findingTitle: { fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" } satisfies CSSProperties,
+  rationale: {
+    fontSize: 12.5,
+    color: "var(--text-secondary)",
+    lineHeight: 1.45,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+  } satisfies CSSProperties,
+  dropReason: { fontSize: 12, color: "var(--warn)", overflowWrap: "anywhere" } satisfies CSSProperties,
+} as const;

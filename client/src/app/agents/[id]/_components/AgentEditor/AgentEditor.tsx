@@ -1,5 +1,5 @@
 /* AgentEditor — agent config editor: Config (model + system prompt), Skills
-   (linked skills) and Context (attached repo docs). Later milestones add Evals/Stats/CI. Tab state lives in ?tab=. */
+   (linked skills), Context (attached repo docs) and Evals (regression cases). Later milestones add Stats/CI. Tab state lives in ?tab=. */
 "use client";
 
 import React from "react";
@@ -8,6 +8,7 @@ import { Tabs } from "@devdigest/ui";
 import type { Agent } from "@devdigest/shared";
 import { ConfigTab } from "./_components/ConfigTab";
 import { ContextTab } from "./_components/ContextTab";
+import { EvalsTab } from "./_components/EvalsTab";
 import { SkillsTab } from "./_components/SkillsTab";
 import { TABS } from "./constants";
 import { s } from "./styles";
@@ -23,7 +24,8 @@ export function AgentEditor({ agent, tab, onTab }: { agent: Agent; tab: string; 
       <div style={s.body}>
         {tab === "skills" && <SkillsTab agent={agent} />}
         {tab === "context" && <ContextTab key={agent.id} agent={agent} />}
-        {tab !== "skills" && tab !== "context" && <ConfigTab key={agent.id} agent={agent} />}
+        {tab === "evals" && <EvalsTab key={agent.id} agent={agent} />}
+        {tab !== "skills" && tab !== "context" && tab !== "evals" && <ConfigTab key={agent.id} agent={agent} />}
       </div>
     </div>
   );
