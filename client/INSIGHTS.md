@@ -13,6 +13,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Use `lib/hooks/project-context.ts` and the `projectContext` messages for project docs, never `useContextFiles` / `useReindexContext` (`lib/hooks/core.ts:123-136`) or `messages/en/context.json`** — those are starter leftovers for a `.devdigest/specs` page: `GET /repos/:id/context` and `…/context/reindex` have no server route. Evidence: `curl localhost:13001/repos/<id>/context` → 404; `grep -rn "/context'" server/src/modules --include=routes.ts`. (2026-12-13)
 - **Rank open modals by DOM containment, not by mount order** — a nested component's effects run before its parent's, so when both mount in one commit the "last opened" modal is the outer one and Escape closes the wrong one. Evidence: `src/components/focus-modal/FocusModal.tsx` `isTopmost`. (2026-12-13)
 - **Grep `../../` yourself in a new `src/components/<x>/_components/*`** — depcruise `no-climb-out-of-component-folder` covers only `src/app` parents, so a climb out of a shared component's child passes; import through `@/components/<x>/…`. Evidence: `.dependency-cruiser.cjs:69`. (2026-12-13)
 - **From a route `_components/X/` folder, import the route's `constants.ts`/`helpers.ts` through the alias (`@/app/repos/[repoId]/onboarding-tour/constants`), not `../../constants`** — the relative form trips depcruise `no-climb-out-of-component-folder`; the bracketed alias resolves in tsc, vitest and depcruise. Evidence: `src/app/repos/[repoId]/onboarding-tour/_components/*`; `client/.dependency-cruiser.cjs` climbOut rule. (2026-12-06)
@@ -44,6 +45,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-13 — Project Context page (SPEC-01 US-07) → dead starter context hooks.
 - 2026-12-13 — agent evals UI (SPEC-04 implementation) → Modal padding, Sparkline scale, bracket filters, shared-component climbs, nested modal order.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → LineChart axis and null handling.
 - 2026-12-06 — PR Brief section + Files-changed target line → testMessages namespace, vitest 2.1 matcher, scrollIntoView mock.

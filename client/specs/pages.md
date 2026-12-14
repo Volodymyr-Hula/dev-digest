@@ -30,6 +30,7 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `usePrComments` / `useCreatePrComment` reviews:91,108 | `GET` / `POST /pulls/:prId/comments` |
 | `useRunTrace` trace:12 | `GET /runs/:id/trace` |
 | `useRunEvents` reviews:168 | SSE `GET /runs/:id/events` |
+| `useProjectDocs` / `useProjectDocContent` / `useProjectDocUsage` (project-context) | `GET /repos/:id/project-docs` / `GET /repos/:id/project-docs/content?path=` / `GET /project-docs/usage` |
 | `useEvalCases` / `useEvalCase` (evals) | `GET /agents/:id/eval-cases` / `GET /eval-cases/:id` |
 | `useCreateEvalCase` / `useUpdateEvalCase` / `useDeleteEvalCase` (evals) | `POST /agents/:id/eval-cases` / `PUT /eval-cases/:id` / `DELETE /eval-cases/:id` |
 | `useConfirmEvalCase` / `useRunEvalCase` / `useCreateCaseFromFinding` (evals) | `POST /eval-cases/:id/confirm` / `POST /eval-cases/:id/run` / `POST /findings/:id/eval-case` |
@@ -46,6 +47,7 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `/repos/:repoId/pulls` | `pulls/page.tsx` | `repoId`; `?status` | client |
 | `/repos/:repoId/pulls/:number` | `pulls/[number]/page.tsx` | `repoId`, `number`; `?tab`, `?trace`, `?file`, `?line` | client |
 | `/repos/:repoId/conventions` | `app/repos/[repoId]/conventions/page.tsx` → `ConventionsView` | `repoId` | client |
+| `/repos/:repoId/context` | `app/repos/[repoId]/context/page.tsx` → `ProjectContextView` | `repoId`; `?doc` | server page, client view |
 | `/agents` | `app/agents/page.tsx` → `AgentsListView` | – | server page, client view |
 | `/agents/:id` | `app/agents/[id]/page.tsx` | `id`; `?tab` | client |
 | `/skills` | `app/skills/page.tsx` → `SkillsListView` | – | server page, client view |
@@ -190,6 +192,15 @@ Every form validates through `useFormValidation(values, rules, idPrefix)` (`src/
 - `ImportSkillModal` (`mode: file | url`): step 1 picks a `.md/.markdown/.zip/.skill` file (≤ 2 MB, read as base64) or an https URL → `POST /skills/import/preview`; nothing is saved. Step 2 shows the untrusted note, server warnings, the editable draft (`SkillDraftFields` without body), the ignored archive files and the body rendered as markdown; `name_taken` pre-marks the name field. "Import skill" → `POST /skills {…draft, source}` without `trusted` (server default: untrusted) → `/skills/<id>?tab=preview`. Parse errors (422) show inline on the URL/file field.
 - `SkillCard` (`components/skill-card/`, also used on `/skills/:id`): type badge, `#tag`s, trusted check (or "untrusted source" badge), enabled toggle (`PUT {enabled}`), `{n} agents`.
 - States: 3 skeletons; `ErrorState` with retry; `EmptyState` only when the workspace has no skills (a search with no hits shows an empty grid).
+
+## `/repos/:repoId/context` — project context
+
+`app/repos/[repoId]/context/page.tsx` → `ProjectContextView`. Read-only; docs are attached on the agent and skill Context tabs. Behaviour of record: `specs/project-context.md` US-07.
+
+- Left (`DocNav`): the repo's docs as links `?doc=<path>`, the open one with `aria-current`, "in use" on any attached path, a case-insensitive path filter that never changes the open doc, and the total count.
+- Right: `DocHeader` (path, type, ≈ tokens, "Used by" links to `/agents/:id?tab=context` and `/skills/:id?tab=context`) above `DocContent` (shared with the picker's preview drawer). Without `?doc` the first doc opens; an unreadable `?doc` shows the document error with Retry.
+- `useProjectDocUsage` has `staleTime: 0`: agent and skill edits elsewhere change it. Its failure shows a line in the header, never "not used".
+- States: loading skeleton; list `ErrorState` with retry; `not_cloned`; no docs for the globs; unknown repo → `RepoNotFound`.
 
 ## `/repos/:repoId/conventions` — conventions
 

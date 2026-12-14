@@ -61,7 +61,7 @@ flowchart TB
     agents["agents<br/>/agents · /agents/:id · /agents/:id/skills"]
     skills["skills<br/>/skills · /skills/:id · /skills/tags · /skills/:id/versions(/:v/activate)<br/>/skills/import/preview"]
     conventions["conventions<br/>/repos/:id/conventions(/scan|/attach) · /conventions/:id"]
-    projectContext["project-context<br/>/repos/:id/project-docs(/content) · /agents/:id/context · /skills/:id/context"]
+    projectContext["project-context<br/>/repos/:id/project-docs(/content) · /project-docs/usage · /agents/:id/context · /skills/:id/context"]
   end
   subgraph Evals["Agent evals"]
     evals["evals<br/>/findings/:id/eval-case · /agents/:id/(eval-cases|eval-runs|eval-dashboard)<br/>/eval-cases/:id(/confirm|/run) · /eval-runs/(:id|compare|:id/cancel) · /eval-dashboard"]
