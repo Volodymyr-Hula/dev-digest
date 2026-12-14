@@ -1,4 +1,17 @@
 {
+  "page": {
+    "crumb": "Project Context",
+    "repoFallback": "Repository",
+    "heading": "Project context",
+    "subtitle": "Markdown docs in the repository’s clone that agents and skills can use.",
+    "count": "{count, plural, one {# document} other {# documents}}",
+    "used": "in use",
+    "usageLabel": "Used by",
+    "usedByAgents": "{count, plural, one {# agent} other {# agents}}",
+    "usedBySkills": "{count, plural, one {# skill} other {# skills}}",
+    "unused": "Not used by any agent or skill yet. Attach it on an agent’s or skill’s Context tab.",
+    "usageError": "Couldn’t load which agents and skills use this document."
+  },
   "picker": {
     "attachedCount": "{attached} of {total} attached",
     "attachedOnly": "{attached} attached",
