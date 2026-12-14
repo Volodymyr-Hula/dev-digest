@@ -1,7 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import * as t from '../../db/schema.js';
-import type { InheritedRow } from './types.js';
+import type { InheritedRow, UsageRow } from './types.js';
 
 /**
  * Project-context data access. Owns `agent_context_docs` and `skill_context_docs`.
@@ -86,5 +86,32 @@ export class ProjectContextRepository {
       .innerJoin(t.skillContextDocs, eq(t.skillContextDocs.skillId, t.skills.id))
       .where(eq(t.agentSkills.agentId, agentId))
       .orderBy(asc(t.skills.name), asc(t.skillContextDocs.position));
+  }
+
+  /** Every use of an attached path in the workspace; an agent may repeat per path. */
+  async usage(workspaceId: string): Promise<UsageRow[]> {
+    const [direct, skills, inherited] = await Promise.all([
+      this.db
+        .select({ path: t.agentContextDocs.path, id: t.agents.id, name: t.agents.name })
+        .from(t.agentContextDocs)
+        .innerJoin(t.agents, eq(t.agentContextDocs.agentId, t.agents.id))
+        .where(eq(t.agents.workspaceId, workspaceId)),
+      this.db
+        .select({ path: t.skillContextDocs.path, id: t.skills.id, name: t.skills.name })
+        .from(t.skillContextDocs)
+        .innerJoin(t.skills, eq(t.skillContextDocs.skillId, t.skills.id))
+        .where(eq(t.skills.workspaceId, workspaceId)),
+      this.db
+        .select({ path: t.skillContextDocs.path, id: t.agents.id, name: t.agents.name })
+        .from(t.skillContextDocs)
+        .innerJoin(t.skills, and(eq(t.skillContextDocs.skillId, t.skills.id), eq(t.skills.enabled, true)))
+        .innerJoin(t.agentSkills, eq(t.agentSkills.skillId, t.skills.id))
+        .innerJoin(t.agents, eq(t.agentSkills.agentId, t.agents.id))
+        .where(eq(t.agents.workspaceId, workspaceId)),
+    ]);
+    return [
+      ...[...direct, ...inherited].map((r) => ({ ...r, kind: 'agent' as const })),
+      ...skills.map((r) => ({ ...r, kind: 'skill' as const })),
+    ];
   }
 }

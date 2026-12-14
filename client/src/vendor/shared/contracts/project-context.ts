@@ -67,3 +67,16 @@ export type AgentContext = z.infer<typeof AgentContext>;
 /** C-04 — `GET|PUT /skills/:id/context`. */
 export const SkillContext = z.object({ paths: z.array(z.string()) });
 export type SkillContext = z.infer<typeof SkillContext>;
+
+export const ProjectDocUser = z.object({ id: z.string(), name: z.string() });
+export type ProjectDocUser = z.infer<typeof ProjectDocUser>;
+
+/** C-08 — `GET /project-docs/usage`: who uses each attached path (paths are shared across repos). */
+export const ProjectDocUsage = z.object({
+  path: z.string(),
+  /** Agents whose runs request the doc: attached directly or through an enabled linked skill. */
+  agents: z.array(ProjectDocUser),
+  /** Skills the doc is attached to. */
+  skills: z.array(ProjectDocUser),
+});
+export type ProjectDocUsage = z.infer<typeof ProjectDocUsage>;
