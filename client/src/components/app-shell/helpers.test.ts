@@ -59,3 +59,13 @@ describe("sidebar entry for the Eval Dashboard (AC-130)", () => {
     expect(activeKeyFor("/repos/r1/pulls/12")).toBe("pulls");
   });
 });
+
+describe("sidebar entry for Project Context", () => {
+  it("is listed in WORKSPACE, links to the repo's context page and is the key the active matcher returns", () => {
+    const item = NAV.find((g) => g.section === "WORKSPACE")!.items.find((i) => i.label === "Project Context")!;
+    const href = resolveHref(item.href, "r1");
+    // Clicking the item lands on a path the matcher maps back to the same item.
+    expect(href).toBe("/repos/r1/context");
+    expect(activeKeyFor(href)).toBe(item.key);
+  });
+});
