@@ -12,7 +12,7 @@ Every non-2xx response produced by the app's own code has one JSON shape, and ev
 - **EE-1** Clients may rely on `error.code` (stable machine string) and `error.message` (human text); `details` is optional and shape-free.
 - **EE-2** `ApiErrorBody` is a shared contract; changes follow root [CLAUDE.md](../../CLAUDE.md) Gotchas. The client's parsing of it is [client/specs/api-client.md](../../client/specs/api-client.md).
 
-## Error handler mapping (`app.ts:130-178`)
+## Error handler mapping (`app.ts` `setErrorHandler`)
 
 Evaluated top to bottom; first match wins. The handler is registered before the modules so encapsulated plugins inherit it.
 
@@ -22,10 +22,11 @@ Evaluated top to bottom; first match wins. The handler is registered before the 
 | 2 | response failed its serializer schema (`isResponseSerializationError`, `:144`) | 500 | `internal_error` | `Internal error` (fixed; raw object never leaked, error logged) | — |
 | 3 | `ZodError` by `instanceof` **or** by shape `name==='ZodError' ∧ issues/errors array` (`:153`) | 422 | `validation_error` | `Request validation failed` | `issues ?? errors` |
 | 4 | `AppError` (`:167`) | `err.statusCode` | `err.code` | `err.message` | `err.details` |
-| 5 | anything else (`:173-177`) | `err.statusCode ?? 500` | `internal_error` | `err.message ?? 'Internal error'` | — |
+| 5 | failed Drizzle query (`safeDbError`, `platform/db-error.ts`) | 500 | `internal_error` | `Internal error` (fixed; the log gets the driver's reason, never the bound parameters) | — |
+| 6 | anything else | `err.statusCode ?? 500` | `internal_error` | `err.message ?? 'Internal error'` | — |
 
 - **EE-3** Row 3's shape match must be kept (reason: [../CLAUDE.md](../CLAUDE.md) Gotchas). It also covers manual `.parse` calls such as `RunRequest.parse` (`reviews/routes.ts:32`).
-- **EE-4** Row 5 preserves a framework-supplied `statusCode` (e.g. malformed JSON or oversized body; the rate-limit 429 path was not verified) but reports `code: 'internal_error'` and passes the raw `message` through. Treat the status, not the code, as authoritative for these.
+- **EE-4** Row 6 preserves a framework-supplied `statusCode` (e.g. malformed JSON or oversized body; the rate-limit 429 path was not verified) but reports `code: 'internal_error'` and passes the raw `message` through. Treat the status, not the code, as authoritative for these.
 - **EE-5** Unmatched routes: the app does not call `setNotFoundHandler` (no match in `src/`), so 404 for an unknown path is Fastify's default body, **not** this envelope. Domain 404s thrown as `NotFoundError` are enveloped.
 
 ### `AppError` taxonomy (`platform/errors.ts`)

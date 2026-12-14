@@ -81,15 +81,21 @@ export class AgentsRepository {
     return row;
   }
 
-  /** Delete an agent (scoped to workspace). Versions/skill-links cascade;
-   *  agent_runs keep their history with agent_id set null. Returns false if
-   *  no such agent existed in the workspace. */
+  /** Delete an agent (scoped to workspace). Versions/skill-links/eval runs cascade;
+   *  agent_runs keep their history with agent_id set null. Eval cases have no FK
+   *  to their owner, so they are deleted here; the agent row is locked first, so
+   *  no case can be added in between. Returns false if no such agent existed. */
   async deleteById(workspaceId: string, id: string): Promise<boolean> {
-    const rows = await this.db
-      .delete(t.agents)
-      .where(and(eq(t.agents.workspaceId, workspaceId), eq(t.agents.id, id)))
-      .returning({ id: t.agents.id });
-    return rows.length > 0;
+    return this.db.transaction(async (tx) => {
+      const scoped = and(eq(t.agents.workspaceId, workspaceId), eq(t.agents.id, id));
+      const [agent] = await tx.select({ id: t.agents.id }).from(t.agents).where(scoped).for('update');
+      if (!agent) return false;
+      await tx
+        .delete(t.evalCases)
+        .where(and(eq(t.evalCases.ownerKind, 'agent'), eq(t.evalCases.ownerId, id)));
+      await tx.delete(t.agents).where(scoped);
+      return true;
+    });
   }
 
   /** Insert an agent AND record version 1 in agent_versions (immutable snapshot). */

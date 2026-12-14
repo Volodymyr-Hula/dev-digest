@@ -15,6 +15,7 @@ import blastRadius from './blast-radius/routes.js';
 import projectContext from './project-context/routes.js';
 import onboarding from './onboarding/routes.js';
 import brief from './brief/routes.js';
+import evals from './evals/routes.js';
 
 /**
  * Module registry. Each feature module is a Fastify plugin in
@@ -26,7 +27,7 @@ import brief from './brief/routes.js';
  * bundler, and vitest — native dynamic import() of .ts files is not portable.)
  *
  * This is the starter set. Each later milestone adds its own module here
- * (blast, brief/context/onboarding, eval/ci/hooks,
+ * (ci/hooks,
  * memory, plugins, …) without touching any other module or the shared schema.
  */
 export const modules: Record<string, FastifyPluginAsync> = {
@@ -46,4 +47,5 @@ export const modules: Record<string, FastifyPluginAsync> = {
   projectContext,
   onboarding,
   brief,
+  evals,
 };

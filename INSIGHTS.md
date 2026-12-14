@@ -8,6 +8,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
+- **Don't grade evals against rule IDs, verdicts or file paths that this repo doesn't have** — the template-born cases expected `inward-only-dependencies` / `reviewer-core-zero-io`, PASS/FAIL verdicts, `server/docs/api-contracts.md` and `reviewer-core/insights/gotchas.md`; none exist, so `architecture-reviewer` (contract: `CLEAN|ISSUES|NOT_RUN`, `rule_id` = onion/depcruise/CLAUDE.md rule) and two workflow traces failed for every model. Grade practices against the artifact's own output contract and paths that `ls` finds. Also: `agentTask` strips Write/Edit/Bash (`evals/src/artifacts/load.ts:43`), so a prompt with an inline diff or source must say it is not in the working tree, or agents answer `NOT_RUN` / `BLOCKED`. When the graded content has no field in the artifact's output contract (test-writer's JSON has none for file content), name the field in the prompt (`test_file_content`); otherwise the case passes only when the model invents one. Evidence: PR #9 runs 48745260795, 48759853319; same eval code green in 48771003359 and 0/4 in 49238341313. (2026-12-11, 2026-12-14)
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
@@ -40,6 +41,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-11 — evals CI on OpenRouter (PR #9) → grade eval cases against the artifact's real contract and existing paths.
+- 2026-12-14 — flaky `test-writer` eval (PR #9) → extended the same entry: name the reply field for graded content.
 - 2026-12-06 — PR Brief (contract + migration in main session, implementer ×2, test-writer ×3, doc-writer in parallel) → turn-limit entry extended to test-writer.
 - 2026-11-27 — Smart Diff (planner → implementer → test-writer → architecture-reviewer ∥ plan-verifier) → vitest substring filter.
 - 2026-11-27 — intent layer via implementer/test-writer subagents in a worktree → agent guard hooks removed (cost turns, blocked nothing harmful).

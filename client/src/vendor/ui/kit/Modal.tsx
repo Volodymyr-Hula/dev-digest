@@ -8,6 +8,8 @@ export function Modal({
   onClose,
   children,
   footer,
+  ariaLabel,
+  closeLabel,
 }: {
   width?: number;
   title?: React.ReactNode;
@@ -15,6 +17,10 @@ export function Modal({
   onClose?: () => void;
   children?: React.ReactNode;
   footer?: React.ReactNode;
+  /** Accessible name of the dialog; set it when `title` is not plain text. */
+  ariaLabel?: string;
+  /** Label of the close button; defaults to "Close". */
+  closeLabel?: string;
 }) {
   return (
     <div style={{ position: "fixed", inset: 0, display: "grid", placeItems: "center", zIndex: 50, padding: 28 }}>
@@ -25,6 +31,7 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={ariaLabel}
         style={{
           position: "relative",
           width,
@@ -55,7 +62,7 @@ export function Modal({
               <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 2 }}>{subtitle}</div>
             )}
           </div>
-          {onClose && <IconBtn icon="X" label="Close" onClick={onClose} />}
+          {onClose && <IconBtn icon="X" label={closeLabel ?? "Close"} onClick={onClose} />}
         </div>
         <div style={{ flex: 1, overflow: "auto" }}>{children}</div>
         {footer && (

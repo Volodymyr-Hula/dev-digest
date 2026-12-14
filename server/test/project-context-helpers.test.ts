@@ -4,6 +4,7 @@ import {
   applyBudgets,
   compileGlobs,
   docTypeFor,
+  groupUsage,
   matchesAny,
   mergeRequested,
   truncationMarker,
@@ -229,5 +230,22 @@ describe('applyBudgets (AC-068, AC-069)', () => {
 
   it('handles an empty list', () => {
     expect(applyBudgets([], words)).toEqual({ results: [], totalTokens: 0 });
+  });
+});
+
+describe('groupUsage (C-08)', () => {
+  it('groups by path, lists an agent once and sorts paths and names', () => {
+    const rows = [
+      { path: 'specs/b.md', kind: 'agent' as const, id: 'a2', name: 'Zed' },
+      { path: 'specs/b.md', kind: 'agent' as const, id: 'a1', name: 'Amy' },
+      // attached directly and inherited from a skill: still one agent
+      { path: 'specs/b.md', kind: 'agent' as const, id: 'a1', name: 'Amy' },
+      { path: 'docs/a.md', kind: 'skill' as const, id: 's1', name: 'zod' },
+    ];
+    // Expected: paths ascending, names ascending, no duplicate agent, a skill-only path has no agents.
+    expect(groupUsage(rows)).toEqual([
+      { path: 'docs/a.md', agents: [], skills: [{ id: 's1', name: 'zod' }] },
+      { path: 'specs/b.md', agents: [{ id: 'a1', name: 'Amy' }, { id: 'a2', name: 'Zed' }], skills: [] },
+    ]);
   });
 });

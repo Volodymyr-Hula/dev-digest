@@ -1,0 +1,258 @@
+{
+  "name": "Eval Dashboard to a hand-written eval case",
+  "description": "Sidebar Eval Dashboard -> /eval shows No runs yet for a seeded agent -> click its row -> agent eval dashboard -> Manage eval cases opens the agent's Evals tab -> New eval case opens an empty editor -> fill name, diff, file and lines -> Save -> the row appears as an active case. No run is started: no model key, no seed change. Mutation: one eval case is created on the Security Reviewer agent (the stack is ephemeral). SPEC agent-evals AC-020, AC-025, AC-130, AC-132, AC-134.",
+  "steps": [
+    {
+      "cmd": [
+        "open",
+        "{BASE}/agents"
+      ],
+      "label": "load the agents page (the sidebar is rendered)"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "agents fetch settles"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Security Reviewer"
+      ],
+      "label": "seeded agents are listed"
+    },
+    {
+      "cmd": [
+        "find",
+        "text",
+        "Eval Dashboard",
+        "click",
+        "--exact"
+      ],
+      "label": "click the sidebar item Eval Dashboard (Skills Lab section)"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "/eval"
+      ],
+      "label": "eval dashboard route reached"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "eval dashboard fetch settles"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "No runs yet"
+      ],
+      "label": "an agent without a run shows No runs yet in its row"
+    },
+    {
+      "cmd": [
+        "find",
+        "text",
+        "Security Reviewer",
+        "click"
+      ],
+      "label": "click the Security Reviewer row"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "/eval/agents/"
+      ],
+      "label": "agent eval dashboard route reached"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "agent eval dashboard fetch settles"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Security Reviewer · evals"
+      ],
+      "label": "agent dashboard title names the agent"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Manage eval cases"
+      ],
+      "label": "agent without active cases offers a way to the eval cases"
+    },
+    {
+      "cmd": [
+        "find",
+        "text",
+        "Manage eval cases",
+        "click"
+      ],
+      "label": "open the agent's eval cases"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "tab=evals"
+      ],
+      "label": "Evals tab is active in the URL"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "eval cases fetch settles"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "No eval cases yet"
+      ],
+      "label": "fresh agent has no eval cases"
+    },
+    {
+      "cmd": [
+        "find",
+        "role",
+        "button",
+        "click",
+        "--name",
+        "New eval case"
+      ],
+      "label": "click New eval case"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Stored expectation (read-only)"
+      ],
+      "label": "an empty case editor opens"
+    },
+    {
+      "cmd": [
+        "find",
+        "label",
+        "Name",
+        "fill",
+        "e2e-stripe-key"
+      ],
+      "label": "type the case name"
+    },
+    {
+      "cmd": [
+        "find",
+        "label",
+        "Diff",
+        "fill",
+        "--- a/src/config.ts\n+++ b/src/config.ts\n@@ -10,3 +10,4 @@\n const a = 1;\n+const key = \"sk_live_e2e\";\n const b = 2;\n const c = 3;\n"
+      ],
+      "label": "paste a unified diff"
+    },
+    {
+      "cmd": [
+        "select",
+        "[id$=\"-file\"]",
+        "src/config.ts"
+      ],
+      "label": "choose the diff file as the expected file"
+    },
+    {
+      "cmd": [
+        "find",
+        "label",
+        "Start line",
+        "fill",
+        "11"
+      ],
+      "label": "type the start line"
+    },
+    {
+      "cmd": [
+        "find",
+        "label",
+        "End line",
+        "fill",
+        "11"
+      ],
+      "label": "type the end line"
+    },
+    {
+      "cmd": [
+        "find",
+        "role",
+        "button",
+        "click",
+        "--name",
+        "Save"
+      ],
+      "label": "save the case"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Eval case · e2e-stripe-key"
+      ],
+      "label": "saved case stays open, titled with its name"
+    },
+    {
+      "cmd": [
+        "find",
+        "role",
+        "button",
+        "click",
+        "--name",
+        "Close case editor"
+      ],
+      "label": "close the case editor"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Must find src/config.ts:11-11"
+      ],
+      "label": "the new case row shows its expectation"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Active"
+      ],
+      "label": "a hand-written case is stored as active"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Never run"
+      ],
+      "label": "the new case has no result yet"
+    }
+  ]
+}

@@ -338,6 +338,47 @@ d('project context routes (Testcontainers pg)', () => {
     });
   });
 
+  describe('usage (C-08)', () => {
+    it('names direct and inheriting agents and the skills of a path; a disabled skill passes nothing to its agent', async () => {
+      const path = `docs/usage-${seq++}.md`;
+      const offPath = `docs/usage-${seq++}.md`;
+      const direct = await mkAgent();
+      const heir = await mkAgent();
+      const on = await mkSkill(`use-on-${seq++}`);
+      const off = await mkSkill(`use-off-${seq++}`, { enabled: false });
+      await put(`/agents/${direct.id}/context`, [path]);
+      await put(`/skills/${on.id}/context`, [path]);
+      await put(`/skills/${off.id}/context`, [offPath]);
+      await app.inject({ method: 'POST', url: `/agents/${heir.id}/skills`, payload: { skill_ids: [on.id, off.id] } });
+
+      const res = await app.inject({ method: 'GET', url: '/project-docs/usage' });
+      expect(res.statusCode).toBe(200);
+      const of = (p: string) => res.json().find((u: { path: string }) => u.path === p);
+      const ids = (users: { id: string }[]) => users.map((u) => u.id).sort();
+
+      // both agents would get the doc in their next run
+      expect(ids(of(path).agents)).toEqual([direct.id, heir.id].sort());
+      expect(ids(of(path).skills)).toEqual([on.id]);
+      // the disabled skill still holds the doc, but no agent inherits it
+      expect(ids(of(offPath).skills)).toEqual([off.id]);
+      expect(of(offPath).agents).toEqual([]);
+    });
+
+    it('leaves out agents and skills of another workspace', async () => {
+      const db = pg.handle.db;
+      const [other] = await db.insert(t.workspaces).values({ name: `usage-other-${seq++}` }).returning();
+      const [agent] = await db
+        .insert(t.agents)
+        .values({ workspaceId: other!.id, name: 'x', provider: 'openai', model: 'm', systemPrompt: 'p' })
+        .returning();
+      await db.insert(t.agentContextDocs).values({ agentId: agent!.id, position: 0, path: 'docs/foreign.md' });
+
+      const res = await app.inject({ method: 'GET', url: '/project-docs/usage' });
+      // the foreign workspace's path must not leak
+      expect(res.json().map((u: { path: string }) => u.path)).not.toContain('docs/foreign.md');
+    });
+  });
+
   describe('workspace isolation', () => {
     it('404s repo, agent and skill that belong to another workspace and writes nothing', async () => {
       const db = pg.handle.db;

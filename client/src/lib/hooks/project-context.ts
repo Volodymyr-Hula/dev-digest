@@ -4,7 +4,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { AgentContext, ProjectDocContent, ProjectDocList, SkillContext } from "@devdigest/shared";
+import type { AgentContext, ProjectDocContent, ProjectDocList, ProjectDocUsage, SkillContext } from "@devdigest/shared";
 
 /** Markdown docs found in a repo's default-branch clone (C-01). */
 export function useProjectDocs(repoId: string | null | undefined) {
@@ -22,6 +22,16 @@ export function useProjectDocContent(repoId: string | null | undefined, path: st
     queryFn: () =>
       api.get<ProjectDocContent>(`/repos/${repoId}/project-docs/content?path=${encodeURIComponent(path ?? "")}`),
     enabled: !!repoId && !!path,
+  });
+}
+
+/** Which agents and skills use each attached path (C-08). Always refetched on mount: linking,
+ *  enabling or renaming an agent or skill elsewhere changes it. */
+export function useProjectDocUsage() {
+  return useQuery({
+    queryKey: ["project-docs-usage"],
+    queryFn: () => api.get<ProjectDocUsage[]>("/project-docs/usage"),
+    staleTime: 0,
   });
 }
 

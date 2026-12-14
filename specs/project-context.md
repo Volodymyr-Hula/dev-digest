@@ -17,7 +17,7 @@ A team keeps its architecture rules, PRDs and post-incident lessons as Markdown 
 
 ### Non-goals
 - Automatic selection of relevant docs from the PR content — a separate feature (IN-01).
-- The standalone "Project Context" page of design IN-02 (file tree, Edit, create/upload, "Used by", coverage, chunk index) — deferred (IN-09, D-01).
+- Editing, creating or uploading docs, the coverage score and the chunk index of design IN-02 — deferred (IN-09, D-01). The read-only part of that page is in scope since 2026-12-13 (US-07).
 - Reading docs at the PR head or flagging docs the PR changes — docs are read from the default-branch clone only (IN-09, UX-05 later).
 - Versioning of attachments: attach/detach/reorder never creates an agent or skill version (IN-10).
 - Per-repo attachment lists: attachments are repo-relative paths, shared across repos (IN-09).
@@ -31,6 +31,7 @@ A team keeps its architecture rules, PRDs and post-incident lessons as Markdown 
 - **US-03** As a skill author, I want to attach docs to a skill, so that every agent using the skill inherits them. (Goals: G-01)
 - **US-04** As a reviewer, I want the review run to inject the attached docs as untrusted data within fixed budgets, so that the model can apply them without being controllable by them. (Goals: G-02)
 - **US-05** As a reviewer, I want the run trace to list the docs read and their token volume, so that I can tell whether a spec influenced the review. (Goals: G-03)
+- **US-07** As an agent author, I want one page that shows the active repo's docs and which agents and skills use each, so that I can read them and see their reach without opening every agent. (Goals: G-01)
 - **US-06** As the maintainer, I want a repeatable check that an attached invariant changes the review, so that the feature's value is proven. (Goals: G-04)
 
 ## Acceptance criteria (EARS)
@@ -108,6 +109,14 @@ A team keeps its architecture rules, PRDs and post-incident lessons as Markdown 
 - **AC-090** [event] When a run executes with a mocked LLM for an agent with one attached document, the recorded user message shall contain that document's text inside the `project-doc-1` block under `## Project context`. (Sources: IN-01, IN-10)
 - **AC-091** [event] When the manual acceptance scenario runs on a real model — an agent with an attached document stating "module `api/` does not import `db/` directly" reviews a PR that adds such an import — the review shall contain a finding on that import that cites the document's path. Manual check, not a CI gate. (Sources: IN-01, IN-10)
 
+### US-07 — Project Context page
+- **AC-100** [ubiquitous] The sidebar's WORKSPACE section shall have a "Project Context" item that opens `/repos/:repoId/context` for the active repo. (Sources: IN-02, UX-06)
+- **AC-101** [ubiquitous] The page shall list the repo's docs (C-01) as links and render the one named by `?doc=`, or the first one, as Markdown with its path, type and ≈ token count. (Sources: IN-02, UX-06)
+- **AC-102** [ubiquitous] The page shall name the agents (attached directly or through an enabled linked skill) and the skills that use the open doc, each linked to its Context tab, or state that nothing uses it. (Sources: IN-02, UX-06)
+- **AC-103** [unwanted] If the usage request fails, then the page shall say so and still render the doc. (Sources: UX-06)
+- **AC-104** [event] When the user types in the filter, the list shall keep only paths that contain the text, and the open doc shall stay open. (Sources: UX-06)
+- **AC-105** [state] While the repo is unknown, not cloned, or has no docs, the page shall show the matching empty state. (Sources: D-11)
+
 ## Edge cases
 - **EC-01** Attached path deleted or renamed in the repo → `missing` at run time (AC-070), "not found" badge in the editor (AC-031).
 - **EC-02** Same path attached to the agent and to one or more skills → injected once at its first position; trace lists every source (AC-060, AC-081).
@@ -145,6 +154,7 @@ A team keeps its architecture rules, PRDs and post-incident lessons as Markdown 
 | C-05 | server (run executor) → reviewer-core | `ReviewInput` / `PromptParts` project docs field (today `specs?: string[]`) | ordered `{ path: string, content: string }[]` so the block can carry the path line; `PromptAssembly.specs` stays the rendered block | changed (reviewer-core public API via `src/index.ts`; `INJECTION_GUARD` text changes; specs `prompt-and-structured-output.md` P-rules and `review-contract.md` updated) | AC-063–AC-067 |
 | C-06 | server → client | `RunTrace` in `run_traces.trace` via `GET /runs/:id/trace` | existing `specs_read: string[]`; new optional `project_context?: { path, sources: ({ kind: 'agent' } \| { kind: 'skill', id, name })[], tokens: number, status: 'included'\|'truncated'\|'missing'\|'unreadable'\|'skipped_budget', reason?: string }[]`; new optional `project_context_tokens?: number` | changed (optional fields; old traces still parse) | AC-080–AC-086 |
 | C-07 | operator → server | server env, parsed into `AppConfig` | ordered list of search globs; default `**/{specs,docs,insights}/**/*.md` | new config field | AC-001, AC-002, AC-039 |
+| C-08 | server → client | `GET /project-docs/usage` | `{ path, agents: { id, name }[], skills: { id, name }[] }[]`, one entry per attached path in the workspace (paths are shared across repos) | new route + shared contract | AC-102, AC-103 |
 | C-08 | server ↔ DB | persistence of ordered path lists per agent and per skill | `(owner, position, path)`; not part of agent/skill version snapshots | new storage | AC-023, AC-024, AC-051, AC-052 |
 
 Shared-contract changes (C-01–C-04, C-06) land in `server/src/vendor/shared` and are mirrored into `client/src/vendor/shared`; the client imports them as types only (client INSIGHTS). `reviewer-core` consumes the server copy through its alias, so C-05/C-06 compile there with no copy. `mcp/` gets no change.
@@ -205,7 +215,7 @@ Design findings from the analysis:
 - **UX-03** [accepted] Read-only "From skills" group on the agent Context tab, so the shown total equals what the run injects. Cost: medium (C-03 `inherited`). → AC-029, AC-032.
 - **UX-04** [accepted] Preview opens a side drawer with the safe Markdown renderer, path, type and tokens; Escape closes. Cost: small. → AC-033, AC-034.
 - **UX-05** [later] Mark an attached doc "changed in this PR" when the diff touches it, so the reviewer knows the injected text is the pre-PR version. Cost: medium.
-- **UX-06** [later] Standalone Project Context page (design IN-02): browse tree, "Used by N agents/skills", preview. Cost: medium; edit/upload/coverage need their own spec.
+- **UX-06** [accepted 2026-12-13, read-only part] Standalone Project Context page (design IN-02): browse the docs, "Used by N agents/skills", preview. Edit/upload/coverage need their own spec. → AC-100–AC-105.
 
 ## Open questions
 - **Q-01** Should discovery honour `.gitignore`? Today's walker does not (no `ignore` package). Non-blocking: the default answer is no, so ignored-but-present `.md` files under the roots are listed. Affects AC-001. Decided by the user if it matters.

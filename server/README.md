@@ -61,7 +61,10 @@ flowchart TB
     agents["agents<br/>/agents · /agents/:id · /agents/:id/skills"]
     skills["skills<br/>/skills · /skills/:id · /skills/tags · /skills/:id/versions(/:v/activate)<br/>/skills/import/preview"]
     conventions["conventions<br/>/repos/:id/conventions(/scan|/attach) · /conventions/:id"]
-    projectContext["project-context<br/>/repos/:id/project-docs(/content) · /agents/:id/context · /skills/:id/context"]
+    projectContext["project-context<br/>/repos/:id/project-docs(/content) · /project-docs/usage · /agents/:id/context · /skills/:id/context"]
+  end
+  subgraph Evals["Agent evals"]
+    evals["evals<br/>/findings/:id/eval-case · /agents/:id/(eval-cases|eval-runs|eval-dashboard)<br/>/eval-cases/:id(/confirm|/run) · /eval-runs/(:id|compare|:id/cancel) · /eval-dashboard"]
   end
   subgraph Intel["Repo intelligence"]
     repoIntel["repo-intel<br/>/repos/:id/index-state · /resync"]
@@ -74,6 +77,8 @@ flowchart TB
 ```
 
 PR Brief (`modules/brief`): `GET /pulls/:id/brief` returns `{ brief, stale }` and never calls a model; `POST /pulls/:id/brief` (no body, 10/min) makes one structured call with the `risk_brief` feature model, stores the brief in `pr_brief` and records an `agent_runs` row with `kind='brief'` and `attempts` (migration 0018). Errors: 404 `not_found`, 500 `config_error`, 502 `external_service_error`, 504 `brief_timeout`. Details: [docs/architecture.md](docs/architecture.md#pr-brief).
+
+Agent evals (`modules/evals`): cases are frozen diffs with one expectation (from an accepted or dismissed finding, or hand-written). `POST /agents/:id/eval-runs` `{trials: 1–5}` freezes the active cases and the agent configuration into an `eval_runs` row, answers at once and runs the executions in the background (3 at a time, one set run per agent). Scoring is code only: recall, precision, citation accuracy. A boot reaper fails runs left running. Details: [specs/agent-evals.md](specs/agent-evals.md), [docs/architecture.md](docs/architecture.md).
 
 ## Environment
 

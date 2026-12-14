@@ -4,9 +4,10 @@
 
 import React from "react";
 import { useTranslations } from "next-intl";
-import { Drawer, ErrorState, Markdown, Skeleton } from "@devdigest/ui";
+import { Drawer } from "@devdigest/ui";
 import type { ProjectDoc } from "@devdigest/shared";
 import { useProjectDocContent } from "@/lib/hooks/project-context";
+import { DocContent } from "../DocContent";
 
 export function DocPreviewDrawer({
   repoId,
@@ -18,7 +19,6 @@ export function DocPreviewDrawer({
   onClose: () => void;
 }) {
   const t = useTranslations("projectContext");
-  const tCommon = useTranslations("common");
   const content = useProjectDocContent(repoId, doc.path);
   const type = content.data?.type ?? doc.type;
   const tokens = content.data?.tokens ?? doc.tokens;
@@ -38,20 +38,7 @@ export function DocPreviewDrawer({
       subtitle={t("drawer.subtitle", { type: t(`row.type.${type}`), tokens })}
       onClose={onClose}
     >
-      {content.isLoading && (
-        <div role="status" aria-label={t("drawer.loading")}>
-          <Skeleton height={160} />
-        </div>
-      )}
-      {content.isError && (
-        <ErrorState
-          title={t("drawer.errorTitle")}
-          body={t("drawer.errorBody")}
-          retryLabel={tCommon("actions.retry")}
-          onRetry={() => content.refetch()}
-        />
-      )}
-      {content.data && <Markdown>{content.data.content}</Markdown>}
+      <DocContent repoId={repoId} path={doc.path} />
     </Drawer>
   );
 }

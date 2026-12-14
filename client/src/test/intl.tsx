@@ -7,6 +7,7 @@ import blast from "../../messages/en/blast.json";
 import brief from "../../messages/en/brief.json";
 import common from "../../messages/en/common.json";
 import conventions from "../../messages/en/conventions.json";
+import evalMessages from "../../messages/en/eval.json";
 import onboarding from "../../messages/en/onboarding.json";
 import prIntent from "../../messages/en/prIntent.json";
 import prReview from "../../messages/en/prReview.json";
@@ -16,7 +17,7 @@ import shell from "../../messages/en/shell.json";
 import skills from "../../messages/en/skills.json";
 import validation from "../../messages/en/validation.json";
 
-export const testMessages = { agents, blast, brief, common, conventions, onboarding, prIntent, prReview, projectContext, settings, shell, skills, validation };
+export const testMessages = { agents, blast, brief, common, conventions, eval: evalMessages, onboarding, prIntent, prReview, projectContext, settings, shell, skills, validation };
 
 export function IntlWrapper({ children }: { children: React.ReactNode }) {
   return (

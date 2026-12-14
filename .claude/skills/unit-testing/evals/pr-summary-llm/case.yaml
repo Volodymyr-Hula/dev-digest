@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: pr-summary-llm
+expected_outcome: |
+  A passing pr-summary.test.ts that uses the repo's MockLLMProvider with schema-valid fixtures, pins the clock, asserts generatedAt/id without snapshots, and comments each assertion.
+context:
+  scaffold_script: place-files.sh

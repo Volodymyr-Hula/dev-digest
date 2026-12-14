@@ -1,84 +1,380 @@
 {
-  "dashboard": {
-    "defaultTitle": "Eval Dashboard",
-    "loading": "Loading eval metrics…",
-    "casesSummary": "{count, plural, one {# eval case} other {# eval cases}} · gold set · {runs, plural, one {# run} other {# runs}}",
-    "configure": "Configure eval cases →",
-    "runEval": "Run eval ({count})",
-    "running": "Running…",
-    "metricTrend": "Metric trend",
-    "recentRuns": "Recent runs",
-    "noRuns": "No runs yet. Create an eval case and run it.",
+  "common": {
     "metrics": {
-      "recall": "RECALL",
-      "precision": "PRECISION",
-      "citationAccuracy": "CITATION ACCURACY"
-    },
-    "legend": {
       "recall": "Recall",
       "precision": "Precision",
-      "citation": "Citation"
+      "citation_accuracy": "Citation accuracy"
     },
-    "table": {
-      "ranAt": "Ran at",
+    "invalidCitations": "{count, plural, one {# invalid citation} other {# invalid citations}}",
+    "unlabelled": "{count, plural, one {# unlabelled finding} other {# unlabelled findings}}",
+    "passedOfTotal": "{passed}/{total} cases passed",
+    "casesCount": "{count, plural, one {# case} other {# cases}}",
+    "activeCasesCount": "{count, plural, one {# active case} other {# active cases}}",
+    "trialsCount": "{count, plural, one {# trial} other {# trials}}",
+    "progress": "{done} / {total}",
+    "noData": "—",
+    "retry": "Retry",
+    "close": "Close",
+    "cancel": "Cancel",
+    "loading": "Loading…",
+    "loadError": "Could not load eval data.",
+    "agent": "Agent",
+    "model": "Model",
+    "cost": "Cost",
+    "time": "Time",
+    "status": "Status",
+    "promptVersion": "Prompt version",
+    "datasetVersion": "Dataset version",
+    "trials": "Trials",
+    "promptVersionValue": "v{version}",
+    "datasetVersionValue": "v{version}",
+    "skillsChanged": "skills changed",
+    "unit": {
+      "percentagePoints": "pt"
+    }
+  },
+  "status": {
+    "running": "Running",
+    "completed": "Completed",
+    "partial": "Partial",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
+  },
+  "runDialog": {
+    "titleOne": "Run evals for {name}",
+    "titleAll": "Run evals for all agents",
+    "agentsHeading": "Agents to run",
+    "activeCases": "{count, plural, one {# active case} other {# active cases}}",
+    "trialsLabel": "Trials per case",
+    "trialsHint": "Each case runs this many times (1 to 5).",
+    "executions": "{count, plural, one {# agent execution} other {# agent executions}}",
+    "executionsHint": "Active cases × trials, summed over the agents above. Every execution calls the model and costs money.",
+    "confirm": "Start run",
+    "confirmAll": "Start runs",
+    "cancel": "Cancel",
+    "starting": "Starting…",
+    "closeLabel": "Close run dialog",
+    "dialogLabel": "Run evals"
+  },
+  "metricCards": {
+    "ariaLabel": "Eval metrics of the latest run",
+    "latestRun": "Latest run {time}",
+    "noRun": "No completed run yet",
+    "deltaVsPrevious": "{delta} vs previous run",
+    "deltaAria": "{delta} against the previous run",
+    "invalidCitations": "Invalid citations",
+    "unlabelled": "Unlabelled",
+    "casesPassed": "Cases passed",
+    "partialNote": "Partial run: {count, plural, one {# case} other {# cases}} errored and not scored."
+  },
+  "caseEditor": {
+    "dialogLabel": "Eval case editor",
+    "closeLabel": "Close case editor",
+    "titleNew": "New eval case",
+    "titleEdit": "Eval case · {name}",
+    "fields": {
+      "name": "Name",
+      "namePlaceholder": "stripe-key-leak",
+      "diff": "Diff",
+      "diffPlaceholder": "--- a/src/config.ts\n+++ b/src/config.ts\n@@ -10,6 +10,7 @@\n+  stripeKey: \"sk_live_...\"",
+      "prTitle": "PR title",
+      "prTitlePlaceholder": "Add Stripe integration",
+      "prBody": "PR body",
+      "prBodyPlaceholder": "Wire up payments via Stripe SDK.",
+      "notes": "Notes",
+      "notesPlaceholder": "Why this case exists, what the agent should notice.",
+      "expectationType": "Expectation",
+      "file": "File",
+      "filePlaceholder": "Choose a file from the diff",
+      "noFiles": "No files found in the diff yet",
+      "startLine": "Start line",
+      "endLine": "End line"
+    },
+    "expectationTypes": {
+      "must_find": "Must find",
+      "must_not_flag": "Must not flag"
+    },
+    "wholeDiff": "Whole diff",
+    "expectationJson": "Stored expectation (read-only)",
+    "runOnSave": "Run on save",
+    "runOnSaveHint": "After saving, run this case once with the agent's current configuration.",
+    "runCase": "Run case",
+    "running": "Running…",
+    "runDisabledUnsaved": "Save your changes before running the case.",
+    "save": "Save",
+    "saving": "Saving…",
+    "confirmDraft": "Confirm draft",
+    "confirming": "Confirming…",
+    "draftNotice": "Draft: it takes part in set runs only after you confirm it.",
+    "cancel": "Cancel",
+    "unsaved": {
+      "text": "You have unsaved changes. Discard them?",
+      "discard": "Discard changes",
+      "keepEditing": "Keep editing"
+    },
+    "errors": {
+      "name": "Enter a name.",
+      "input_diff": "No changed file found in the diff. Paste a unified diff with file headers.",
+      "expected_file": "This file is not in the diff.",
+      "expected_start_line": "Enter a line of at least 1; the range must overlap new-side lines of this file in the diff.",
+      "expected_end_line": "The end line must be at least 1 and not before the start line.",
+      "overLimit": "The diff is larger than the limit of 200 KB. Shorten it.",
+      "generic": "Could not save the case."
+    },
+    "lastResult": {
+      "heading": "Last result",
+      "none": "This case has not been run yet.",
+      "editedSinceLastRun": "edited since last run",
+      "trial": "Trial {index}",
+      "noFindings": "No findings returned.",
+      "findingLocation": "{file}:{start}-{end}",
+      "dropReason": "Dropped: {reason}",
+      "trialError": "Error: {message}",
+      "caseError": "Errored: {message}",
+      "duration": "{seconds}s",
+      "status": {
+        "passed": "Passed",
+        "failed": "Failed",
+        "errored": "Errored"
+      },
+      "outcomes": {
+        "matched": "Matched",
+        "false_positive": "False positive",
+        "unlabelled": "Unlabelled",
+        "invalid_citation": "Invalid citation"
+      }
+    }
+  },
+  "evalsTab": {
+    "heading": "Eval cases",
+    "newCase": "New eval case",
+    "runAll": "Run all evals",
+    "progress": "{done} / {total}",
+    "progressLabel": "Run in progress: {done} of {total} executions finished",
+    "cancelRun": "Cancel run",
+    "cancelling": "Cancelling…",
+    "viewFullDashboard": "View full dashboard",
+    "metricsHeading": "Latest run",
+    "columns": {
+      "name": "Name",
+      "expectation": "Expectation",
+      "status": "Status",
+      "lastResult": "Last result",
+      "actions": "Actions"
+    },
+    "status": {
+      "draft": "Draft",
+      "active": "Active"
+    },
+    "expectation": {
+      "must_find": "Must find {file}:{start}-{end}",
+      "must_not_flag": "Must not flag {file}:{start}-{end}",
+      "must_not_flag_whole": "Must not flag anything in the diff"
+    },
+    "neverRun": "Never run",
+    "editedSinceLastRun": "edited since last run",
+    "runCase": "Run case",
+    "runningCase": "Running…",
+    "runCaseLabel": "Run case {name}",
+    "edit": "Edit",
+    "editLabel": "Edit case {name}",
+    "delete": "Delete",
+    "deleteLabel": "Delete case {name}",
+    "deleteConfirm": {
+      "title": "Delete eval case?",
+      "text": "Delete \"{name}\"? Results of past runs are kept.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
+    },
+    "empty": {
+      "title": "No eval cases yet",
+      "text": "Create a case by hand, or turn a finding on a pull request into one."
+    },
+    "loadError": "Could not load the eval cases.",
+    "noActiveCases": "Confirm or create at least one active case to run evals.",
+    "agentDisabled": "This agent is disabled."
+  },
+  "findingCase": {
+    "create": "Turn into eval case",
+    "creating": "Creating…",
+    "view": "View eval case",
+    "disabledHint": "Accept or dismiss first",
+    "conversionFailed": "Could not create the eval case."
+  },
+  "agentDashboard": {
+    "title": "{name} · evals",
+    "allAgents": "All agents",
+    "backToAll": "Back to all agents",
+    "runEval": "Run eval",
+    "running": "Running…",
+    "cancelRun": "Cancel run",
+    "period": {
+      "label": "Period",
+      "7": "7 days",
+      "30": "30 days",
+      "90": "90 days"
+    },
+    "noCases": "This agent has no active eval cases.",
+    "configureCases": "Manage eval cases",
+    "dropBanner": {
+      "text": "{metric} dropped by {drop} pt on prompt v{version}.",
+      "dismiss": "Dismiss"
+    },
+    "trend": {
+      "title": "Metric trend",
+      "chartLabel": "Chart of recall, precision and citation accuracy per run",
+      "seriesLabel": "{metric} of {count, plural, one {# run} other {# runs}}",
+      "pointLabel": "{metric} {value} · run of {time}",
+      "tooltip": {
+        "time": "Run",
+        "model": "Model",
+        "promptVersion": "Prompt version",
+        "datasetVersion": "Dataset version",
+        "cost": "Cost",
+        "trials": "Trials",
+        "status": "Status"
+      },
+      "caseSetChanged": "Case set changed: v{from} → v{to}",
+      "partialMarker": "Partial run (some cases errored)",
+      "completedMarker": "Completed run",
+      "gapNote": "A gap means the run has no value for this metric.",
+      "empty": "No completed runs in this period."
+    },
+    "history": {
+      "title": "Run history",
+      "columns": {
+        "select": "Select",
+        "time": "Started",
+        "status": "Status",
+        "model": "Model",
+        "promptVersion": "Prompt",
+        "datasetVersion": "Dataset",
+        "trials": "Trials",
+        "recall": "Recall",
+        "precision": "Precision",
+        "citation": "Citation",
+        "cases": "Cases",
+        "cost": "Cost"
+      },
+      "skillsChanged": "skills changed",
+      "selectRun": "Select run {time} for comparison",
+      "compare": "Compare",
+      "selectTwoHint": "Select two completed or partial runs to compare them.",
+      "openRun": "Open run {time}",
+      "empty": "No runs in this period.",
+      "emptyHint": "Start a run to see its metrics here."
+    },
+    "runDetail": {
+      "title": "Run {time}",
+      "closeLabel": "Close run details",
+      "loadError": "Could not load this run.",
+      "config": "Configuration",
+      "provider": "Provider",
+      "model": "Model",
+      "strategy": "Strategy",
+      "systemPrompt": "System prompt",
+      "skills": "Skills",
+      "noSkills": "No skills linked.",
+      "skillVersion": "{name} v{version}",
+      "untrusted": "untrusted",
+      "results": "Per-case results",
+      "noResults": "This run has no case results.",
+      "executions": "{done} of {total} executions finished",
+      "error": "Run error: {message}",
+      "caseError": "Errored: {message}",
+      "trialsOfCase": "{passed} of {total} trials passed"
+    }
+  },
+  "compare": {
+    "title": "Compare runs",
+    "dialogLabel": "Compare two eval runs",
+    "closeLabel": "Close comparison",
+    "base": "Base",
+    "target": "Target",
+    "baseRun": "Base run · {time}",
+    "targetRun": "Target run · {time}",
+    "model": "Model",
+    "promptVersion": "Prompt version",
+    "datasetVersion": "Dataset version",
+    "trials": "Trials",
+    "cost": "Cost",
+    "costDelta": "Cost difference",
+    "metrics": "Metrics",
+    "loadError": "Could not compare these runs.",
+    "datasetMismatch": "These runs used different case sets (v{base} and v{target}). Metrics cover the {count, plural, one {# case} other {# cases}} they have in common.",
+    "noCommonCases": "These runs have no common scored cases, so there are no metrics or deltas to compare.",
+    "erroredCases": "{count, plural, one {# case errored} other {# cases errored}} in the {side} run and {count, plural, one {is} other {are}} not scored.",
+    "sideBase": "base",
+    "sideTarget": "target",
+    "promptDiff": {
+      "title": "System prompt",
+      "identical": "The system prompts are identical.",
+      "added": "Added line",
+      "removed": "Removed line",
+      "unchanged": "Unchanged line"
+    },
+    "configChanges": {
+      "title": "Configuration changes",
+      "none": "No configuration changes",
+      "provider": "Provider: {from} → {to}",
+      "model": "Model: {from} → {to}",
+      "strategy": "Strategy: {from} → {to}",
+      "skill_added": "Skill added: {name} v{version}",
+      "skill_removed": "Skill removed: {name} v{version}",
+      "skill_version": "Skill {name}: v{from} → v{to}",
+      "skills_reordered": "Skills reordered"
+    },
+    "regressed": {
+      "title": "Regressed",
+      "hint": "Passed in the base run, fail in the target run.",
+      "none": "None"
+    },
+    "fixed": {
+      "title": "Fixed",
+      "hint": "Failed in the base run, pass in the target run.",
+      "none": "None"
+    }
+  },
+  "dashboard": {
+    "title": "Eval Dashboard",
+    "subtitle": "How each reviewer agent scores on its eval cases",
+    "runAll": "Run all agents",
+    "columns": {
+      "agent": "Agent",
+      "model": "Model",
+      "promptVersion": "Prompt",
+      "time": "Latest run",
+      "cases": "Cases",
       "recall": "Recall",
       "precision": "Precision",
       "citation": "Citation",
-      "pass": "Pass",
-      "cost": "Cost"
+      "trend": "Recall trend"
     },
-    "pass": "pass",
-    "fail": "fail"
-  },
-  "caseEditor": {
-    "newCase": "New eval case",
-    "caseTitle": "Eval case · {name}",
-    "runCase": "Run case",
-    "running": "Running…",
-    "save": "Save",
-    "saving": "Saving…",
-    "nameLabel": "Name",
-    "namePlaceholder": "stripe-key-leak",
-    "inputLabel": "Input",
-    "tabs": {
-      "diff": "Diff",
-      "prMeta": "PR meta"
+    "agentsHeading": "Agents",
+    "noRuns": "No runs yet",
+    "running": "Running",
+    "disabledAgent": "disabled",
+    "openAgent": "Open eval dashboard of {name}",
+    "sparklineLabel": "Recall of the last {count, plural, one {# run} other {# runs}}",
+    "recentRuns": "Recent runs",
+    "recentColumns": {
+      "agent": "Agent",
+      "time": "Started",
+      "promptVersion": "Prompt",
+      "datasetVersion": "Dataset",
+      "status": "Status",
+      "recall": "Recall",
+      "precision": "Precision",
+      "citation": "Citation",
+      "cases": "Cases"
     },
-    "diffPlaceholder": "--- a/src/config.ts\n+++ b/src/config.ts\n@@ -10,6 +10,7 @@\n+  stripeKey: \"sk_live_...\"",
-    "titleLabel": "Title",
-    "titlePlaceholder": "Add Stripe integration",
-    "bodyLabel": "Body",
-    "bodyPlaceholder": "Wire up payments via Stripe SDK.",
-    "preview": "Preview",
-    "expectedOutput": "Expected output",
-    "validJson": "valid JSON",
-    "invalidJson": "invalid JSON",
-    "lastRunPassed": "Last run passed",
-    "lastRunFailed": "Last run failed",
-    "resultSummary": "recall {recall}% · precision {precision}% · citation {citation}% · {duration}s"
-  },
-  "evalsTab": {
-    "metricsTitle": "Eval metrics",
-    "metricsSubtitle": "Recall / Precision / Citation for this agent's eval cases",
-    "casesHeading": "Eval cases",
-    "newCase": "New case",
-    "loadingCases": "Loading cases…",
-    "emptyCases": "No eval cases yet. Create one to assert this agent's expected findings on a sample diff.",
-    "neverRun": "never run",
-    "passed": "passed",
-    "failed": "failed",
-    "recallSuffix": " · recall {recall}%",
-    "run": "Run",
-    "running": "Running…",
-    "edit": "Edit",
-    "delete": "Delete"
-  },
-  "page": {
-    "crumbSkillsLab": "Skills Lab",
-    "crumbEvalDashboard": "Eval Dashboard",
-    "crumbAgents": "Agents",
-    "crumbEvals": "Evals",
-    "crumbNewCase": "New case",
-    "crumbEvalCase": "Eval case"
+    "noRecentRuns": "No runs yet.",
+    "noAgents": "There are no agents yet.",
+    "noEligibleAgents": "No agent can run now: an agent needs to be enabled, have active cases and no run in progress.",
+    "startFailed": "{agent}: {reason}",
+    "startFailedTitle": "Some runs did not start",
+    "startedCount": "{count, plural, one {# run started} other {# runs started}}",
+    "skippedAgent": "{name} (no active cases or already running)",
+    "loadError": "Could not load the eval dashboard."
   }
 }

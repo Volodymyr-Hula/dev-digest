@@ -33,7 +33,7 @@ Source of truth: `server/src/db/seed.ts`, applied by `pnpm db:migrate && pnpm db
 | File rank | `webhooks.ts` 0.2 / p90, `reset-buckets.ts` 0.1 / p70, `ratelimit.ts` 0.3 / p95 (callers are inner-joined to `file_rank`, so each needs a row) | `seed.ts` (`t.fileRank`) | 11 |
 | File facts | `webhooks.ts` endpoint `POST /webhooks/stripe`; `reset-buckets.ts` cron `0 * * * *`; `src/api/public/index.ts` endpoint `GET /public/status` | `seed.ts` (`t.fileFacts`) | 11 |
 | File edge | `src/api/public/index.ts` imports `src/jobs/reset-buckets.ts` (the importer hop that attaches `GET /public/status`) | `seed.ts` (`t.fileEdges`) | 11 |
-| Agents | `General Reviewer`, `Security Reviewer`, `Performance Reviewer`, `API Contract Reviewer`, all enabled, openrouter / `deepseek/deepseek-v4-flash` | `seed.ts:180-214` | 03 (`Security Reviewer` only), 08, 12 (`Security Reviewer`; no `agent_context_docs` rows are seeded, so it has no attached paths) |
+| Agents | `General Reviewer`, `Security Reviewer`, `Performance Reviewer`, `API Contract Reviewer`, all enabled, openrouter / `deepseek/deepseek-v4-flash` | `seed.ts:180-214` | 03 (`Security Reviewer` only), 08, 12 (`Security Reviewer`; no `agent_context_docs` rows are seeded, so it has no attached paths), 14 (`Security Reviewer` row on `/eval` shows `No runs yet`: no `eval_runs` and no `eval_cases` are seeded; the flow creates one case) |
 
 Derived UI strings the flows assert:
 

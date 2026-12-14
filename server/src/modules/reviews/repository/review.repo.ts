@@ -141,3 +141,16 @@ export async function setFindingDismissed(
     .returning();
   return row;
 }
+
+/** finding id → id of the eval case made from it (findings without one are absent). */
+export async function evalCaseIdsByFinding(
+  db: Db,
+  findingIds: string[],
+): Promise<Map<string, string>> {
+  if (findingIds.length === 0) return new Map();
+  const rows = await db
+    .select({ id: t.evalCases.id, findingId: t.evalCases.sourceFindingId })
+    .from(t.evalCases)
+    .where(inArray(t.evalCases.sourceFindingId, findingIds));
+  return new Map(rows.map((r) => [r.findingId!, r.id]));
+}
