@@ -56,9 +56,7 @@ export class EvalsService {
   /** Turn an accepted (must find) or dismissed (must not flag) finding into a case. */
   async createCaseFromFinding(workspaceId: string, findingId: string): Promise<EvalCase> {
     const { repo, reviews } = this.deps;
-    const ctx = await reviews.findingContext(findingId);
-    if (!ctx || ctx.pull.workspaceId !== workspaceId) throw new NotFoundError('Finding not found');
-    const { finding, review, pull } = ctx;
+    const { finding, review, pull } = await this.requireFinding(workspaceId, findingId);
 
     // First: the case stays as it is, whatever happened to the finding since.
     const existing = await repo.getCaseByFinding(workspaceId, findingId);
@@ -155,12 +153,7 @@ export class EvalsService {
     if (started === 'in_progress') throw new ConflictError('an eval run is already in progress');
 
     const record = await this.requireRun(workspaceId, started.runId);
-    void this.executor.execute(started.runId, logger).catch((err: unknown) => {
-      logger?.error(
-        { runId: started.runId, agentId, error: (err as Error)?.constructor?.name },
-        'eval run: background execution crashed',
-      );
-    });
+    this.runInBackground(started.runId, logger);
     return runToDto(record);
   }
 
@@ -218,7 +211,8 @@ export class EvalsService {
     if (first.agentId !== second.agentId) {
       throw new ConflictError('only runs of the same agent can be compared');
     }
-    if ([first, second].some((r) => r.status !== 'completed' && r.status !== 'partial')) {
+    const isFinished = (r: RunSummaryRow) => r.status === 'completed' || r.status === 'partial';
+    if (![first, second].every(isFinished)) {
       throw new ConflictError('only completed or partial runs can be compared');
     }
     const [base, target] = first.ranAt <= second.ranAt ? [first, second] : [second, first];
@@ -285,23 +279,25 @@ export class EvalsService {
 
   async dashboard(workspaceId: string): Promise<EvalDashboard> {
     const { repo } = this.deps;
-    const [agents, active, running, latest, series, recent] = await Promise.all([
+    const [agents, running, latest, series, recent] = await Promise.all([
       repo.listAgents(workspaceId),
-      repo.countActiveCases(workspaceId),
       repo.runningAgentIds(workspaceId),
       repo.latestRunPerAgent(workspaceId),
       repo.recallSeries(workspaceId),
       repo.recentRuns(workspaceId, RECENT_RUNS_LIMIT),
     ]);
+    const activeByAgent = await Promise.all(
+      agents.map(async (a) => (await repo.countActiveCases(workspaceId, a.id)).get(a.id) ?? 0),
+    );
     return {
-      agents: agents.map((a) => {
+      agents: agents.map((a, i) => {
         const run = latest.get(a.id);
         return {
           agent_id: a.id,
           name: a.name,
           model: a.model,
           enabled: a.enabled,
-          active_cases: active.get(a.id) ?? 0,
+          active_cases: activeByAgent[i]!,
           running: running.has(a.id),
           latest: run ? runToDto(run) : null,
           recall_series: series
@@ -321,6 +317,12 @@ export class EvalsService {
     return agent;
   }
 
+  private async requireFinding(workspaceId: string, findingId: string) {
+    const ctx = await this.deps.reviews.findingContext(findingId);
+    if (!ctx || ctx.pull.workspaceId !== workspaceId) throw new NotFoundError('Finding not found');
+    return ctx;
+  }
+
   private async requireCase(workspaceId: string, caseId: string): Promise<EvalCaseRow> {
     const row = await this.deps.repo.getCase(workspaceId, caseId);
     if (!row) throw new NotFoundError('Eval case not found');
@@ -331,6 +333,11 @@ export class EvalsService {
     const row = await this.deps.repo.getRun(workspaceId, runId);
     if (!row) throw new NotFoundError('Eval run not found');
     return row;
+  }
+
+  /** Fire and forget: the executor records its own failures on the run. */
+  private runInBackground(runId: string, logger?: EvalLogger): void {
+    void this.executor.execute(runId, logger);
   }
 
   private accepted(row: EvalCaseRow | CaseRejection): EvalCaseRow {
@@ -363,6 +370,7 @@ export class EvalsService {
   }
 }
 
-function since(days: number | undefined): Date | undefined {
-  return days === undefined ? undefined : new Date(Date.now() - days * DAY_MS);
+/** Start of the history window; no window means the whole history. */
+function since(days?: number): Date | undefined {
+  return days ? new Date(Date.now() - days * DAY_MS) : undefined;
 }
