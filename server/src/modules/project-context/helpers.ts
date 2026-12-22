@@ -3,6 +3,7 @@ import type {
   ProjectContextEntry,
   ProjectContextSource,
   ProjectDocType,
+  ProjectDocUsage,
 } from '@devdigest/shared';
 import { PROJECT_CONTEXT_LIMITS } from '@devdigest/shared';
 import {
@@ -13,7 +14,7 @@ import {
   PATH_REJECTION,
   type PathRejection,
 } from './constants.js';
-import type { InheritedRow, TokenCounter } from './types.js';
+import type { InheritedRow, TokenCounter, UsageRow } from './types.js';
 
 // ---- globs -----------------------------------------------------------------
 
@@ -214,4 +215,19 @@ export function applyBudgets(
 /** Live-log line for the run (AC-087). */
 export function projectContextLogLine(docCount: number, tokens: number): string {
   return `Project context: ${docCount} doc(s), ≈${tokens} tokens`;
+}
+
+/** Usage rows grouped per path, sorted by path; users sorted by name, each listed once. */
+export function groupUsage(rows: readonly UsageRow[]): ProjectDocUsage[] {
+  const byPath = new Map<string, { agent: Map<string, string>; skill: Map<string, string> }>();
+  for (const r of rows) {
+    const group = byPath.get(r.path) ?? { agent: new Map(), skill: new Map() };
+    group[r.kind].set(r.id, r.name);
+    byPath.set(r.path, group);
+  }
+  const users = (m: Map<string, string>) =>
+    [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  return [...byPath]
+    .map(([path, g]) => ({ path, agents: users(g.agent), skills: users(g.skill) }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
 }

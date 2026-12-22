@@ -63,7 +63,7 @@ flowchart LR
 
 Rules the code follows:
 
-1. Components never call `fetch`; they use a hook from `src/lib/hooks/*` (barrel `hooks/index.ts` re-exports `core`, `agents`, `reviews`, `trace`, `repo-intel`, `skills`, `conventions`, `intent`, `smart-diff`, `blast-radius`, `brief`).
+1. Components never call `fetch`; they use a hook from `src/lib/hooks/*` (barrel `hooks/index.ts` re-exports `core`, `agents`, `reviews`, `trace`, `repo-intel`, `skills`, `conventions`, `intent`, `smart-diff`, `blast-radius`, `brief`, `evals`).
 2. Hooks call `api.*` (`lib/api.ts:65`) which wraps `apiFetch`; failures are normalised to `ApiError` (see [api-client spec](../specs/api-client.md)).
 3. Pages consume `{data, isLoading, isError, error, refetch}` and map them to `Skeleton` / `ErrorState` / `EmptyState` from `@devdigest/ui` (details per route in the pages spec).
 4. Mutations write back through the cache, not through local state.
@@ -87,6 +87,12 @@ Rules the code follows:
 | `["pr-intent", prId]` | `usePrIntent` intent:12 (`GET /pulls/:id/intent`, never calls the LLM; `enabled` only with a `prId`) | `useUpdatePrIntent` (intent:25, `PUT`) and `useDerivePrIntent` (intent:33, `POST …/derive`) both `invalidateQueries` on success |
 | `["pull-blast", prId]` | `useBlastRadius` (`blast-radius.ts`; `GET /pulls/:id/blast`; `enabled` only with a `prId`); key helper `blastRadiusKey` | `useResyncWatch` invalidates it once the index state changes after a resync |
 | `["pull-prior-prs", prId]` | `usePriorPrs` (`blast-radius.ts`; `GET /pulls/:id/prior-prs`); key helper `priorPrsKey` | nothing in code |
+| `["eval-cases", agentId]` | `useEvalCases` (`evals.ts`; `GET /agents/:id/eval-cases`) | case create/update/delete/confirm and `useRunEvalCase` (prefix `["eval-cases"]`); `useStartEvalRun`, `useCancelEvalRun`, `useStartEvalRuns` through `invalidateEvalData` |
+| `["eval-case", id]` | `useEvalCase` (`GET /eval-cases/:id`) | create/update/confirm/from-finding **set** it from the response; delete **removes** it; `useRunEvalCase` invalidates it |
+| `["eval-agent-dashboard", agentId, days]` | `useEvalAgentDashboard` (`GET /agents/:id/eval-dashboard?days=`), **polls 4 s** | `invalidateEvalData` (prefix `["eval-agent-dashboard", agentId]`, or all agents when the id is unknown) |
+| `["eval-dashboard"]` | `useEvalDashboard` (`GET /eval-dashboard`), **polls 4 s** | `invalidateEvalData`, so every case or run mutation refreshes it |
+| `["eval-run", id]` | `useEvalRun` (`GET /eval-runs/:id`) | `useCancelEvalRun` |
+| `["eval-compare", base, target]` | `useEvalCompare` (`GET /eval-runs/compare?base=&target=`; `enabled` only with both ids) | nothing |
 | `["repo-intel-state", repoId]`, `["context", repoId]` | `repo-intel.ts`, `core.ts:123` | `useRepoIntelStatus` and `useResyncRepoIntel` are used by the Blast radius panel (`["repo-intel-state", repoId]` is polled every 1.5 s while a resync is watched; `useResyncRepoIntel` invalidates it on success); the `context` hooks have no component (see Open items) |
 
 Keys are inline string tuples, not a central factory; keep a new key's first element unique and put `repoId`/`prId` second so prefix invalidation works.
@@ -100,6 +106,18 @@ Two complementary channels, both keyed on the server's `agent_runs` rows:
 - **Completion handoff.** `RunStatus` renders the stream via `LiveLogStream` and calls `onDone` on the `running` true→false edge (`RunStatus.tsx`, effect on `running`). The page's `onRunDone` then invalidates active-runs and run-history and refetches reviews (`[number]/page.tsx:156-160`) — that is how the final findings appear without reload.
 - Note: `RunTraceDrawer` can stream too (`useRunEvents(running ? [runId] : [])`, `RunTraceDrawer.tsx:46`), but the PR page never passes `running`, so the drawer there always shows the persisted trace (`[number]/page.tsx:175-181`).
 - CSP `connect-src` allows only `'self'` + `API_BASE` (`next.config.mjs`), which covers both fetch and `EventSource`.
+
+## Agent evals
+
+Hooks are in `src/lib/hooks/evals.ts`. The two dashboard queries poll every 4 s (`POLL_MS`) for as long as they are mounted, with no stop condition, because a run can be started from another tab or by "Run all agents"; the case list and run detail do not poll. A case mutation that changes whether a finding has an eval case (`useCreateEvalCase`, `useUpdateEvalCase`, `useDeleteEvalCase`, `useCreateCaseFromFinding`) also invalidates `["reviews"]`, because a finding carries `eval_case_id`. `useStartEvalRuns` ("Run all agents") resolves even when some starts fail and returns one `{ agentId, name, run, error }` per agent, so the global mutation toast does not fire once per agent; the caller lists the failures.
+
+Where it shows:
+
+- `/eval` (`app/eval/`): `EvalDashboardView` (latest run per agent in `AgentEvalTable`, `RecentRuns`, "Run all agents" through `RunEvalsDialog`). `/eval/agents/:id` (`app/eval/agents/[id]/`): trend chart, run history, run detail, compare modal and a drop banner. The period (`?days=`: 7, 30 or 90, default 30 — `EVAL_PERIODS` in `src/lib/eval-format.ts`) is parsed by `parseDays` in `app/eval/agents/[id]/helpers.ts`, and `withParam` rewrites one search param and keeps the others.
+- Agent editor, `?tab=evals` (`EvalsTab`): metric cards, case list, "Run all evals" with a progress bar from the polled dashboard's `running` run, and Cancel. `useRefetchOnRunProgress` refetches the case list when the running run's `executions_done` changes, so each case's last result follows the run.
+- PR page: `FindingEvalCases` wraps the findings and diff and provides `EvalCaseContext` (`components/finding-card/EvalCaseContext.tsx`). A `FindingCard` shows "Turn into eval case" / "View eval case" only inside that provider, so cards rendered elsewhere need no `QueryClient`. A new draft case opens in `CaseEditor`; an active one flips the button after the `["reviews"]` refetch.
+
+Shared pieces in `src/components/`: `eval-case-editor` (`CaseEditor`, used by the agent tab and the PR page), `run-evals-dialog` (trials 1-5, default 1, `MIN/MAX/DEFAULT_EVAL_TRIALS`), `eval-metric-cards`, `eval-run-status` (`EvalRunStatusBadge`) and `focus-modal` (`FocusModal`: the design-system `Modal` plus focus-in, Tab cycling and Escape for the topmost modal only). Strings are in the `eval` namespace (`messages/en/eval.json`, registered in `src/test/intl.tsx`).
 
 ## PR intent panel
 
@@ -158,9 +176,9 @@ The PR page (`repos/[repoId]/pulls/[number]/page.tsx`) reads two more search par
 ## Internationalisation (next-intl)
 
 - Single locale `en`, **no locale routing** (`i18n/request.ts:14,27-30`); plugin registered in `next.config.mjs` (`createNextIntlPlugin("./src/i18n/request.ts")`).
-- Messages: one JSON per namespace in `messages/en/<ns>.json` (20 files). `loadMessages` reads the directory and merges to `{ <ns>: {...} }` (`request.ts:19-25`), so a feature adds a namespace without touching shared code.
+- Messages: one JSON per namespace in `messages/en/<ns>.json` (21 files). `loadMessages` reads the directory and merges to `{ <ns>: {...} }` (`request.ts:19-25`), so a feature adds a namespace without touching shared code.
 - Use `useTranslations("<ns>")` in client code (used across `app/` and `components/`); `getLocale/getMessages` only in the layout.
-- Adoption is **partial**: lists, agents list/editor tabs, settings, run status/trace use messages; `/`, `/onboarding`, `/agents/:id` page chrome, the PR detail page and its header/tabs, `DiffTab`, `FindingsTab`, `ReviewRunAccordion` still contain literal English (`OverviewTab` itself keeps only the "Description" label literal; `IntentPanel`, `BlastRadiusPanel` and `PriorPrs` use the `prIntent` and `blast` namespaces). Several namespaces (`brief`, `ci`, `eval`, `memory`, …) are for screens not in this starter. `validation` holds the shared inline form-validation messages (pattern: [specs/pages.md → Forms](../specs/pages.md#forms--inline-validation)). New user-facing strings must go to messages (see [../CLAUDE.md](../CLAUDE.md) conventions).
+- Adoption is **partial**: lists, agents list/editor tabs, settings, run status/trace use messages; `/`, `/onboarding`, `/agents/:id` page chrome, the PR detail page and its header/tabs, `DiffTab`, `FindingsTab`, `ReviewRunAccordion` still contain literal English (`OverviewTab` itself keeps only the "Description" label literal; `IntentPanel`, `BlastRadiusPanel` and `PriorPrs` use the `prIntent` and `blast` namespaces). Several namespaces (`ci`, `memory`, …) are for screens not in this starter. `validation` holds the shared inline form-validation messages (pattern: [specs/pages.md → Forms](../specs/pages.md#forms--inline-validation)). New user-facing strings must go to messages (see [../CLAUDE.md](../CLAUDE.md) conventions).
 
 ## Design system (`@devdigest/ui`)
 

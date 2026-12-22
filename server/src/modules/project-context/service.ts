@@ -4,6 +4,7 @@ import {
   type ProjectContextEntry,
   type ProjectDocContent,
   type ProjectDocList,
+  type ProjectDocUsage,
   type SkillContext,
 } from '@devdigest/shared';
 import type { RepoRow } from '../../db/rows.js';
@@ -15,6 +16,7 @@ import {
   compileGlobs,
   docTypeFor,
   groupInherited,
+  groupUsage,
   mergeRequested,
   validateDocPath,
 } from './helpers.js';
@@ -71,6 +73,11 @@ export class ProjectContextService implements ProjectContextResolver {
       tokens: this.deps.tokenizer.count(read.content),
       content: read.content,
     };
+  }
+
+  /** Who uses each attached path, across the workspace (C-08). */
+  async usage(workspaceId: string): Promise<ProjectDocUsage[]> {
+    return groupUsage(await this.deps.repo.usage(workspaceId));
   }
 
   // ---- attachments (C-03, C-04) ----------------------------------------------

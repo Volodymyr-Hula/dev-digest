@@ -10,6 +10,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Don't use `sliceDiff` to cut out exactly one file's diff** — it matches the `diff --git` line by substring (`line.includes(`b/${path}`)`), so slicing `a.ts` also takes `a.tsx`. Evidence: `src/review/reduce.ts:58-72`. (2026-12-13)
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
@@ -19,6 +20,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-13 — agent evals spec + plan (SPEC-04) → `sliceDiff` substring match.
 
 ## Open Questions
 <!-- unverified hypotheses and unresolved items; move out once answered -->

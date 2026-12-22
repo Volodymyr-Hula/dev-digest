@@ -31,10 +31,10 @@ Fastify 5 + `fastify-type-provider-zod` · Drizzle ORM 0.45 / drizzle-kit 0.31 /
 ## Gotchas
 
 - `src/platform/{grounding,structured,prompt}.ts` are re-exports of `reviewer-core`; change the logic in `reviewer-core/src`.
-- The DB schema already holds tables for future milestones (eval, ci, plugins, onboarding, …). Empty tables are expected; keep them.
+- The DB schema already holds tables for future milestones (ci, plugins, onboarding, …). Empty tables are expected; keep them. The eval tables are in use (agent evals, `src/modules/evals/`).
 - Duplicate zod module instances make `instanceof ZodError` unreliable; match by shape, as `app.ts` does.
-- `reapStaleRuns` on boot marks every `running` run as orphaned — valid only with a single API instance per DB.
-- Rate limiting is off under `NODE_ENV=test`: `@fastify/rate-limit` is not registered (`src/app.ts:109`), so per-route `config.rateLimit` is inert too and a 429 cannot be asserted via `inject()`.
+- `reapStaleRuns` on boot marks every `running` run as orphaned — valid only with a single API instance per DB. The same holds for the eval-run reaper (`evalsService.reapStaleRuns`).
+- Rate limiting is off under `NODE_ENV=test`: `@fastify/rate-limit` is not registered (`src/app.ts:118`), so per-route `config.rateLimit` is inert too and a 429 cannot be asserted via `inject()`.
 - `pulls`, `polling`, `settings`, `workspace` are legacy routes-only modules (DB and adapter calls inline in `routes.ts`). Don't copy them. A new module or handler follows the `onion-architecture` skill, and an edited legacy handler moves its calls into a service first.
 
 ## Pointers
@@ -49,5 +49,6 @@ Fastify 5 + `fastify-type-provider-zod` · Drizzle ORM 0.45 / drizzle-kit 0.31 /
 - Read when changing the review cycle (run creation, executor, grounding, scoring, persistence, cancel/reaper, SSE, cost): [specs/review-flow.md](specs/review-flow.md)
 - Read when changing repo import, PR sync/polling, PR detail or the `needs_review`/`reviewed`/`stale` status: [specs/pr-import.md](specs/pr-import.md)
 - Read when changing convention extraction (scan job, grounding, accept/reject, skill from conventions): [specs/conventions.md](specs/conventions.md)
+- Read when changing agent evals (cases, set/single runs, scoring, statuses, cancel/reaper, limits): [specs/agent-evals.md](specs/agent-evals.md)
 - Read when changing error handling, status codes, the host/origin guard, rate limits or health routes: [specs/api-error-envelope.md](specs/api-error-envelope.md)
 - Read before starting work here and update at the end of the task, via the `engineering-insights` skill: [INSIGHTS.md](INSIGHTS.md)

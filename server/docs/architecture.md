@@ -4,14 +4,14 @@ How the server is wired and why. Behaviour that must stay true lives in [../spec
 
 ## Boot sequence
 
-`server.ts` → `loadConfig()` → `buildApp({ config })` → `app.listen({ port: apiPort, host: apiHost })` (`server.ts:29`, host defaults to `127.0.0.1`, `platform/config.ts:35`). `buildApp` (`app.ts:42`) does, in order:
+`server.ts` → `loadConfig()` → `buildApp({ config })` → `app.listen({ port: apiPort, host: apiHost })` (`server.ts:29`, host defaults to `127.0.0.1`, `platform/config.ts:35`). `buildApp` (`app.ts:43`) does, in order:
 
-1. create Fastify with a 1 MiB body cap (`app.ts:50`) and install the zod validator/serializer compilers (`app.ts:65-66`);
-2. `new Container(config, db, overrides)` and `app.decorate('container', …)` (`app.ts:68-69`);
-3. **await** `ReviewService.reapStaleRuns()` — before any request is accepted (`app.ts:82`);
-4. `onRequest` host/origin guard (`app.ts:92`), then helmet, cors, SSE plugin, rate-limit (`app.ts:103-111`);
-5. `/health`, `/health/ready` (`app.ts:114,118`), the error handler (`app.ts:130`);
-6. register every plugin in `modules` (`app.ts:182`, registry `modules/index.ts:24`).
+1. create Fastify with a 1 MiB body cap (`app.ts:51`) and install the zod validator/serializer compilers (`app.ts:66-67`);
+2. `new Container(config, db, overrides)` and `app.decorate('container', …)` (`app.ts:69-70`);
+3. **await** `ReviewService.reapStaleRuns()` — before any request is accepted (`app.ts:83`) — then `evalsService.reapStaleRuns()` in its own `try/catch` (`app.ts:89-94`), so one failing reaper does not skip the other;
+4. `onRequest` host/origin guard (`app.ts:100`), then helmet, cors, SSE plugin, rate-limit (`app.ts:111-118`);
+5. `/health`, `/health/ready` (`app.ts:122,126`), the error handler (`app.ts:138`);
+6. register every plugin in `modules` (`app.ts:197`, registry `modules/index.ts:24`).
 
 Everything the modules need arrives through `app.container`; there are no module-level singletons except `runBus` (see below).
 
@@ -37,6 +37,7 @@ flowchart LR
 - **Cost attribution**: `priceBook` (`:142`) wraps live OpenRouter prices with the static `estimateCost` table; the OpenRouter provider receives `priceBook.estimate` as its cost hook (`:207-210`), OpenAI/Anthropic use the static table directly (`adapters/llm/openai.ts:84`, `anthropic.ts:85`).
 - **Embeddings are config-gated**: `embedder()` throws `ConfigError` before touching OpenAI when `EMBEDDINGS_ENABLED` is not `true` (`:223`).
 - **Two getters for PR intent.** `intent` (`container.ts:147`) returns `overrides.intent ?? this.intentService`; it is the `IntentResolver` the review executor calls, so a test can inject a fake. `intentService` (`:152`) is the real `IntentService`, built lazily and cached in `_intent` with narrow deps (`IntentRepository`, lazy `github()`, `git`, `llm(provider)`, `resolveFeatureModel(workspaceId, 'review_intent')`), and the intent routes always use it. Caveat: with `overrides.intent` set, the executor and the routes talk to different objects, so the in-flight map that dedupes a review and a "derive" click (below) is not shared in that setup.
+- **`evalsService`** (`container.ts:269`) is the agent-evals service: built lazily and cached in `_evals`, with narrow deps (`EvalsRepository`, `reviewRepo` as the `EvalReviewReads` port, and an `llm` function that resolves the provider at use time, so a missing key fails one trial, not the start of a run). Behaviour: [../specs/agent-evals.md](../specs/agent-evals.md).
 - **No real network adapter under `NODE_ENV=test`.** `assertNoRealAdapterInTest` (`:252`) is called before `github()` and `llm(id)` build a real client from the developer's secrets (`:199`, `:221`) and throws `ConfigError` when `config.nodeEnv === 'test'`. A test that reaches GitHub or an LLM must inject a mock through `ContainerOverrides`; otherwise a machine with keys and CI (no keys) would behave differently. Covered by `test/container-test-guard.test.ts`.
 
 ## Ports and adapters
@@ -77,6 +78,7 @@ Rules visible in code:
 - **`modules/intent/`** follows the plain layering: `routes.ts` (`GET /pulls/:id/intent`, `POST /pulls/:id/intent/derive` rate-limited to 10/min, `PUT /pulls/:id/intent`) → `service.ts` (`IntentService`) → `repository.ts` (`IntentRepository`, the only Drizzle in the module: `pr_intent` plus the `kind='intent'` `agent_runs` rows). `helpers.ts` holds the pure parts (reference extraction, confidence, input hash, prompt rendering), `constants.ts` the caps. `IntentService` takes a narrow deps object, not the `Container`. The reviews module reaches it only through the `IntentResolver` port (`intent/types.ts`) via `container.intent`. `pr_intent` queries moved out of `reviews/repository`.
 - **`modules/blast-radius/`** is a routes → service module with no repository of its own: `BlastRadiusService` (`blast-radius/service.ts`) reads the PR, repo and PR files through the narrow `BlastReads` port (satisfied by `container.reviewRepo`, wired in `container.blastRadiusService`, `platform/container.ts`), the index through `RepoIntel`, and GitHub through a lazy `github()` factory. Details: [Blast radius](#blast-radius).
 - **`modules/brief/`** (PR Brief) follows the plain layering: `routes.ts` (`GET /pulls/:id/brief`, `POST /pulls/:id/brief` rate-limited to 10/min, no body) → `service.ts` (`BriefService`) → `repository.ts` (`BriefRepository`, the only Drizzle in the module: `pr_brief` plus the `kind='brief'` `agent_runs` rows). `helpers.ts` holds the pure parts (prompt building under the token budget, ref sanitising, staleness), `constants.ts` the caps. Details: [PR Brief](#pr-brief).
+- **`modules/evals/`** follows the plain layering plus an executor (like Exception C): `routes.ts` → `service.ts` (`EvalsService`) → `repository.ts` (`EvalsRepository`, the only Drizzle in the module: `eval_cases`, `eval_runs`, `eval_run_results`, and the agent/skill reads that must share a transaction with a run). `run-executor.ts` (`EvalRunExecutor`) runs a stored run in the background; `scorer.ts`, `comparison.ts`, `diff.ts`, `fingerprint.ts`, `helpers.ts` are pure. It calls `reviewer-core` directly and writes neither `agent_runs` nor `reviews`.
 - `reviews/service.ts:34` builds its own `ReviewRepository` instead of `container.reviewRepo`; both are stateless over the same `db`.
 - Registration is static (`modules/index.ts`) so the same path works under tsx, a bundler and vitest. Job-handler registration happens as a side effect of plugin load: `reposRoutes` calls `registerCloneJobHandler()` (`repos/routes.ts:24`), `repoIntelRoutes` calls `registerIndexJobHandlers()` (`repo-intel/routes.ts:30`, `repo-intel/service.ts:172`).
 
@@ -112,6 +114,8 @@ sequenceDiagram
 ## Review runs are not jobs
 
 `POST /pulls/:id/review` creates `agent_runs` rows, returns their ids, then starts `ReviewRunExecutor.executeRuns` fire-and-forget with `void …catch(log)` (`reviews/service.ts:133`). There is no queue, no timeout, no retry and no `jobs` row. Run state is `agent_runs.status`; liveness is the in-process `RunBus`. Full lifecycle: [../specs/review-flow.md](../specs/review-flow.md).
+
+Eval runs are not jobs either. `POST /agents/:id/eval-runs` stores an `eval_runs` row and starts `EvalRunExecutor.execute` fire-and-forget (`modules/evals/service.ts` `startRun`); the run's state is its `status` column, there is no `jobs` row, and `RunBus` is not used (the client polls). A **second reaper** marks every `running` eval run, set or single, as `failed` with an `Interrupted: …` error on boot (`evals/repository.ts` `reapStaleRuns`), under the same single-instance assumption as the review reaper. Lifecycle: [../specs/agent-evals.md](../specs/agent-evals.md).
 
 ### PR intent inside a run
 
@@ -150,15 +154,15 @@ flowchart TD
 
 ## HTTP boundary
 
-Order of enforcement per request: `onRequest` guard (`app.ts:92`) → helmet/cors/rate-limit → route zod validation → handler → error handler (`app.ts:130`). Exact statuses and bodies: [../specs/api-error-envelope.md](../specs/api-error-envelope.md).
+Order of enforcement per request: `onRequest` guard (`app.ts:100`) → helmet/cors/rate-limit → route zod validation → handler → error handler (`app.ts:138`). Exact statuses and bodies: [../specs/api-error-envelope.md](../specs/api-error-envelope.md).
 
 - **Why a Host/Origin guard on a loopback server**: binding to `127.0.0.1` stops LAN peers but not DNS rebinding from the user's own browser; CORS does not stop a "simple" cross-origin POST from being delivered. So `Host` must be in `allowedHosts` (`localhost`, `127.0.0.1`, `::1` + `API_ALLOWED_HOSTS`) and any `Origin` must be one of `http://localhost:<WEB_PORT>` / `http://127.0.0.1:<WEB_PORT>` (`config.ts:89-98`, `local-only.ts:36,42`). Requests with no `Origin` (curl, MCP, CLI) pass.
-- **Why the global rate limit is skipped under test**: so `inject()` suites can hammer routes (`app.ts:109`). Limits themselves: [EE-15](../specs/api-error-envelope.md#other-transport-invariants).
+- **Why the global rate limit is skipped under test**: so `inject()` suites can hammer routes (`app.ts:118`). Limits themselves: [EE-15](../specs/api-error-envelope.md#other-transport-invariants).
 - **No authentication** (root [CLAUDE.md](../../CLAUDE.md) Gotchas): `LocalNoAuthProvider` returns the seeded workspace/user (`auth/local.ts:14`).
 
 ## Testing seams
 
-`buildApp({ config, db, overrides })` is the whole seam (`app.ts:29-33`): hermetic tests pass mock adapters in `overrides` and call `app.inject()`; `*.it.test.ts` suites additionally pass a Postgres `db`. See [../../TESTING.md](../../TESTING.md).
+`buildApp({ config, db, overrides })` is the whole seam (`app.ts:30-34`): hermetic tests pass mock adapters in `overrides` and call `app.inject()`; `*.it.test.ts` suites additionally pass a Postgres `db`. See [../../TESTING.md](../../TESTING.md).
 
 Integration tests share **one** Postgres container per run. `vitest.workspace.ts` defines two projects that extend `vitest.config.ts`: `unit` (everything except `*.it.test.ts`, never needs Docker) and `integration` (`test/**/*.it.test.ts`), whose `globalSetup` is `test/helpers/pg-global-setup.ts`. That setup starts a `pgvector/pgvector:pg16` container, runs the migrations into a template database (`devdigest_tpl`) and `provide`s `pgAdminUrl` / `pgTemplateDb` (typed in `vitest.d.ts`); without Docker it provides empty strings and suites skip via `dockerAvailable()`. `startPg()` in `test/helpers/pg.ts` clones the template per call with `CREATE DATABASE … TEMPLATE …` and drops the clone on `stop()`, so each file keeps its own database without its own container. Vitest runs a project's `globalSetup` only when the run selects a file of that project, so unit-only commands never reach Docker.
 

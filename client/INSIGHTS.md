@@ -13,13 +13,20 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Use `lib/hooks/project-context.ts` and the `projectContext` messages for project docs, never `useContextFiles` / `useReindexContext` (`lib/hooks/core.ts:123-136`) or `messages/en/context.json`** — those are starter leftovers for a `.devdigest/specs` page: `GET /repos/:id/context` and `…/context/reindex` have no server route. Evidence: `curl localhost:13001/repos/<id>/context` → 404; `grep -rn "/context'" server/src/modules --include=routes.ts`. (2026-12-13)
+- **Rank open modals by DOM containment, not by mount order** — a nested component's effects run before its parent's, so when both mount in one commit the "last opened" modal is the outer one and Escape closes the wrong one. Evidence: `src/components/focus-modal/FocusModal.tsx` `isTopmost`. (2026-12-13)
+- **Grep `../../` yourself in a new `src/components/<x>/_components/*`** — depcruise `no-climb-out-of-component-folder` covers only `src/app` parents, so a climb out of a shared component's child passes; import through `@/components/<x>/…`. Evidence: `.dependency-cruiser.cjs:69`. (2026-12-13)
 - **From a route `_components/X/` folder, import the route's `constants.ts`/`helpers.ts` through the alias (`@/app/repos/[repoId]/onboarding-tour/constants`), not `../../constants`** — the relative form trips depcruise `no-climb-out-of-component-folder`; the bracketed alias resolves in tsc, vitest and depcruise. Evidence: `src/app/repos/[repoId]/onboarding-tour/_components/*`; `client/.dependency-cruiser.cjs` climbOut rule. (2026-12-06)
 - **Name a `@devdigest/ui` `Checkbox` through its `label` slot (visually hidden span), and add your own Escape handler to `Drawer`** — `kit/Checkbox.tsx` takes no `aria-label`, and `kit/Drawer.tsx` has no keydown handling. Evidence: `src/vendor/ui/kit/Checkbox.tsx:12-44`, `src/vendor/ui/kit/Drawer.tsx`; `src/components/project-docs-picker/_components/{DocRow,DocPreviewDrawer}`. (2026-12-06)
 - **Don't `toast.error` a failed mutation in a component — the global `MutationCache.onError` already toasts every mutation error** (`src/lib/providers.tsx:41`). A local toast shows the message twice. In a `catch`, only handle what the global toast can't: field errors (409 → name field), keeping a form/editor open (return a success flag). A `catch` with no toast is not "swallowing" the error. Evidence: duplicate toasts removed in `190aab1`. (2026-11-24)
 - **Pass `retryLabel={t(…)}` whenever you give `ErrorState` an `onRetry`** — the design-system default is a hard-coded English "Retry" (`src/vendor/ui/primitives/ErrorState.tsx`), so a page that must take all its text from `messages/en/*.json` leaks an untranslated string otherwise. Pages written before the prop existed still use the default. (2026-11-24)
+- **Don't plot eval-style metrics with the `@devdigest/ui` `LineChart` defaults** — `yMin` is 0.6, so lower values leave the plot, and a missing value is drawn as 0 (`?? 0`) instead of a gap. Evidence: `src/vendor/ui/charts/LineChart.tsx`. (2026-12-13)
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
+- **Filter vitest by component name, not by a path with `[id]`** — brackets in a path filter match nothing (0 files run, no useful error); `pnpm exec vitest run CompareModal` works. (2026-12-13)
+- **Don't use the `@devdigest/ui` `Sparkline` for a 0..1 metric** — it scales to the series' own min..max and divides by zero for one point; use `RecallSparkline` (fixed scale). Evidence: `src/vendor/ui/charts/Sparkline.tsx:18-22`; `src/app/eval/_components/AgentEvalTable/_components/RecallSparkline/`. (2026-12-13)
+- **Give the body of a `Modal`/`FocusModal` its own padding (`18px 24px`)** — `Modal` pads only its header and footer, so unpadded content touches the frame; jsdom tests can't see it. Evidence: `src/vendor/ui/kit/Modal.tsx`; `CompareModal/styles.ts` before the fix. (2026-12-13)
 - **Assign the `navigator.clipboard` mock AFTER `userEvent.setup()`** — `setup()` installs its own clipboard stub, so a mock defined earlier sees 0 `writeText` calls. Evidence: `onboarding-tour/_components/RunSteps/RunSteps.test.tsx`. (2026-12-06)
 - **Under vitest fake timers use `fireEvent` inside `act(async …)` + `vi.advanceTimersByTimeAsync`, not `userEvent.click`** — RTL's async wrapper awaits a faked `setTimeout`, so the click hangs (`Test timed out in 5000ms`); settle react-query with `advanceTimersByTimeAsync(50)`, not 0. Evidence: `RunSteps.test.tsx`, `OnboardingTourView.test.tsx` poll test. (2026-12-06)
 - **Don't wrap `MermaidDiagram` in a `role="img"` element — pass `labelledBy`** — `MermaidDiagram` returns `null` for an invalid diagram, so an outer wrapper leaves an empty image in the a11y tree. Evidence: `src/components/mermaid-diagram/MermaidDiagram.tsx` `labelledBy` prop; `ArchitectureSection.test.tsx` AC-042 cases. (2026-12-06)
@@ -38,6 +45,9 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-13 — Project Context page (SPEC-01 US-07) → dead starter context hooks.
+- 2026-12-13 — agent evals UI (SPEC-04 implementation) → Modal padding, Sparkline scale, bracket filters, shared-component climbs, nested modal order.
+- 2026-12-13 — agent evals spec + plan (SPEC-04) → LineChart axis and null handling.
 - 2026-12-06 — PR Brief section + Files-changed target line → testMessages namespace, vitest 2.1 matcher, scrollIntoView mock.
 - 2026-12-06 — onboarding tour page (SPEC-02) → route-constants alias, clipboard mock order, fake-timer clicks, MermaidDiagram a11y wrapper.
 - 2026-12-06 — project-context review fixes (SpecsRead own styles) → sibling-baseline climb trap.

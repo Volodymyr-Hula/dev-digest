@@ -30,6 +30,13 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `usePrComments` / `useCreatePrComment` reviews:91,108 | `GET` / `POST /pulls/:prId/comments` |
 | `useRunTrace` trace:12 | `GET /runs/:id/trace` |
 | `useRunEvents` reviews:168 | SSE `GET /runs/:id/events` |
+| `useProjectDocs` / `useProjectDocContent` / `useProjectDocUsage` (project-context) | `GET /repos/:id/project-docs` / `GET /repos/:id/project-docs/content?path=` / `GET /project-docs/usage` |
+| `useEvalCases` / `useEvalCase` (evals) | `GET /agents/:id/eval-cases` / `GET /eval-cases/:id` |
+| `useCreateEvalCase` / `useUpdateEvalCase` / `useDeleteEvalCase` (evals) | `POST /agents/:id/eval-cases` / `PUT /eval-cases/:id` / `DELETE /eval-cases/:id` |
+| `useConfirmEvalCase` / `useRunEvalCase` / `useCreateCaseFromFinding` (evals) | `POST /eval-cases/:id/confirm` / `POST /eval-cases/:id/run` / `POST /findings/:id/eval-case` |
+| `useEvalDashboard` / `useEvalAgentDashboard` (evals) | `GET /eval-dashboard` / `GET /agents/:id/eval-dashboard?days=` |
+| `useEvalRun` / `useEvalCompare` (evals) | `GET /eval-runs/:id` / `GET /eval-runs/compare?base=&target=` |
+| `useStartEvalRun` / `useStartEvalRuns` / `useCancelEvalRun` (evals) | `POST /agents/:id/eval-runs {trials}` (one agent / one per agent) / `POST /eval-runs/:id/cancel` |
 
 ## Route table
 
@@ -40,11 +47,14 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `/repos/:repoId/pulls` | `pulls/page.tsx` | `repoId`; `?status` | client |
 | `/repos/:repoId/pulls/:number` | `pulls/[number]/page.tsx` | `repoId`, `number`; `?tab`, `?trace`, `?file`, `?line` | client |
 | `/repos/:repoId/conventions` | `app/repos/[repoId]/conventions/page.tsx` → `ConventionsView` | `repoId` | client |
+| `/repos/:repoId/context` | `app/repos/[repoId]/context/page.tsx` → `ProjectContextView` | `repoId`; `?doc` | server page, client view |
 | `/agents` | `app/agents/page.tsx` → `AgentsListView` | – | server page, client view |
 | `/agents/:id` | `app/agents/[id]/page.tsx` | `id`; `?tab` | client |
 | `/skills` | `app/skills/page.tsx` → `SkillsListView` | – | server page, client view |
 | `/skills/:id` | `app/skills/[id]/page.tsx` | `id`; `?tab` | client |
 | `/settings/:section` | `app/settings/[section]/page.tsx` → `SettingsView` | `section` | server page, client view |
+| `/eval` | `app/eval/page.tsx` → `EvalDashboardView` | – | server page, client view |
+| `/eval/agents/:id` | `app/eval/agents/[id]/page.tsx` → `AgentEvalDashboard` | `id`; `?days`, `?run` | server page, client view |
 
 No other `page.tsx` exists (no `/showcase`, no `/settings` index; `/settings` alone is a 404, nav links always target `/settings/api-keys`, `vendor/ui/nav.ts:35`).
 
@@ -142,13 +152,31 @@ Trace drawer: rendered when `prId && ?trace` (page:174-182); its Configuration s
 
 `app/agents/[id]/page.tsx`. Hooks: `useAgents` (left list), `useAgent(id)`, `useUpdateAgent` (23-25).
 
-- `?tab` is validated against `VALID_TABS = ["config", "skills"]`, fallback `config`. `setTab` writes `?tab=` with `router.replace`. `AgentEditor` renders `SkillsTab` for `skills`, otherwise `ConfigTab`.
+- `?tab` is validated against `VALID_TABS = ["config", "skills", "context", "evals"]`, fallback `config`. `setTab` writes `?tab=` with `router.replace`. `AgentEditor` renders `SkillsTab`, the context tab or `EvalsTab` for their keys, otherwise `ConfigTab`.
 - Error state evaluated first: `isError || (!isLoading && !agent)` → full-screen `ErrorState` "Couldn’t load this agent", retry → `refetch` (40-51). Otherwise a two-pane layout (53+): left = all agents as `AgentCard`s (click → `/agents/:id?tab=<tab>`, toggle → `PUT {enabled}`, 83-91); right = skeleton while loading (96-100) else header (name, `provider/model` badge, `disabled` badge, "Run on a PR…" → `/`, 103-115) + `AgentEditor`.
 - The left "Add → Create from scratch" navigates to `/agents` (78); it does not open the create modal.
 - `ConfigTab` (`AgentEditor/_components/ConfigTab/ConfigTab.tsx`): local form state, reset only when `agent.id` changes (29-39). Save → `PUT /agents/:id` with `name, description, provider, model, system_prompt, strategy, ci_fail_on, repo_intel, enabled` (55-70); success toast with `version` (74) and an inline "Saved (vN)" note (140-142); the cache gets the response via `setQueryData(["agent", id])` + `["agents"]` invalidation (agents:66-67). Model list = `GET /providers/<provider>/models`; the current model is always injected into the options, and an empty loaded list switches the hint to the "key missing" text (41-49, 100-103). `output_schema` is a read-only single-option select (133-135).
 - Breadcrumb root "Skills Lab" is a literal (35).
 - `SkillsTab` (`AgentEditor/_components/SkillsTab/SkillsTab.tsx`): every workspace skill as a checkbox row, sorted by name (= prompt order), filter on name/description/tags, header `{linked} of {total} enabled`. Toggling sends the whole linked id set → `POST /agents/:id/skills {skill_ids}`. Globally disabled skills stay listed (dimmed, "disabled globally"). No reordering — the server orders by skill name.
+- `EvalsTab` (`AgentEditor/_components/EvalsTab/EvalsTab.tsx`, `?tab=evals`): `EvalMetricCards` of the latest run with a link to `/eval/agents/:id`, and the case list (`useEvalCases`, one `CaseRow` each) with run, edit and delete (`window.confirm`). "Run all evals" opens `RunEvalsDialog` (trials 1–5, default 1); it is disabled without active cases or while a run is in progress, when a progress bar and Cancel show. "New eval case" and edit open `CaseEditor` in a `FocusModal`.
 - `AgentCard` always shows `ag.skill_count` (from `GET /agents`).
+
+## `/eval` — eval dashboard
+
+`app/eval/page.tsx` renders `EvalDashboardView`. Hooks: `useEvalDashboard` (polls every 4 s), `useStartEvalRuns`.
+
+- Sections: "Agents" (`AgentEvalTable`: every agent with its latest run and a recall sparkline; a row opens `/eval/agents/:id`) and "Recent runs" (`RecentRuns`, 20 newest; a row opens `/eval/agents/:agentId?run=:id`).
+- "Run all agents" opens `RunEvalsDialog` for the enabled agents with active cases and no run in progress; with none it is disabled with a hint. Start failures are listed in an `alert` block, one line per agent.
+- States: skeletons while loading; a failed first load is an `ErrorState` with retry (a failed background poll keeps the data); no agents is an `EmptyState`.
+
+## `/eval/agents/:id` — agent eval dashboard
+
+`app/eval/agents/[id]/page.tsx` renders `AgentEvalDashboard`. Hooks: `useEvalAgentDashboard` (polls every 4 s), `useStartEvalRun`, `useCancelEvalRun`, `useEvalRun`, `useEvalCompare`.
+
+- `?days=` is 7, 30 or 90; anything else becomes 30 (`parseDays`, `app/eval/agents/[id]/helpers.ts`). It limits the history and trend only, not the latest metrics.
+- `?run=<id>` opens `RunDetail` (configuration and per-case results from the run's snapshot); closing it removes only that param. Both params are written with `router.replace`.
+- "Run eval" opens `RunEvalsDialog`; it is disabled while a run is in progress (progress bar + "Cancel run") and without active cases (link to `/agents/:id?tab=evals`).
+- Sections: `DropBanner` per metric alert, `EvalMetricCards`, `MetricTrendChart`, `RunHistory`. Exactly two completed or partial runs enable Compare → `CompareModal`; the API decides which run is the base.
 
 ## Forms — inline validation
 
@@ -164,6 +192,15 @@ Every form validates through `useFormValidation(values, rules, idPrefix)` (`src/
 - `ImportSkillModal` (`mode: file | url`): step 1 picks a `.md/.markdown/.zip/.skill` file (≤ 2 MB, read as base64) or an https URL → `POST /skills/import/preview`; nothing is saved. Step 2 shows the untrusted note, server warnings, the editable draft (`SkillDraftFields` without body), the ignored archive files and the body rendered as markdown; `name_taken` pre-marks the name field. "Import skill" → `POST /skills {…draft, source}` without `trusted` (server default: untrusted) → `/skills/<id>?tab=preview`. Parse errors (422) show inline on the URL/file field.
 - `SkillCard` (`components/skill-card/`, also used on `/skills/:id`): type badge, `#tag`s, trusted check (or "untrusted source" badge), enabled toggle (`PUT {enabled}`), `{n} agents`.
 - States: 3 skeletons; `ErrorState` with retry; `EmptyState` only when the workspace has no skills (a search with no hits shows an empty grid).
+
+## `/repos/:repoId/context` — project context
+
+`app/repos/[repoId]/context/page.tsx` → `ProjectContextView`. Read-only; docs are attached on the agent and skill Context tabs. Behaviour of record: `specs/project-context.md` US-07.
+
+- Left (`DocNav`): the repo's docs as links `?doc=<path>`, the open one with `aria-current`, "in use" on any attached path, a case-insensitive path filter that never changes the open doc, and the total count.
+- Right: `DocHeader` (path, type, ≈ tokens, "Used by" links to `/agents/:id?tab=context` and `/skills/:id?tab=context`) above `DocContent` (shared with the picker's preview drawer). Without `?doc` the first doc opens; an unreadable `?doc` shows the document error with Retry.
+- `useProjectDocUsage` has `staleTime: 0`: agent and skill edits elsewhere change it. Its failure shows a line in the header, never "not used".
+- States: loading skeleton; list `ErrorState` with retry; `not_cloned`; no docs for the globs; unknown repo → `RepoNotFound`.
 
 ## `/repos/:repoId/conventions` — conventions
 

@@ -31,6 +31,14 @@ export interface InheritedRow {
   position: number;
 }
 
+/** One use of a path: attached to the agent, attached to the skill, or inherited by the agent from it. */
+export interface UsageRow {
+  path: string;
+  kind: 'agent' | 'skill';
+  id: string;
+  name: string;
+}
+
 export interface AssembledContext {
   /** Injected documents in prompt order (`included` and `truncated`). */
   docs: { path: string; content: string }[];

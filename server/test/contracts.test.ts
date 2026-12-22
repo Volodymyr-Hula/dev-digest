@@ -15,7 +15,9 @@ import {
   Conformance,
   OnboardingTour,
   OnboardingResponse,
-  EvalRun,
+  EvalExpectation,
+  EvalCaseInput,
+  EvalRunInput,
   MemoryItem,
   RunTrace,
   Settings,
@@ -206,25 +208,48 @@ describe('AI contracts parse fixtures', () => {
     expect(bad({ meta: { ...base.meta, index_status: 'weird' } })).toBe(false);
   });
 
-  it('Conformance / EvalRun / MemoryItem', () => {
+  it('EvalExpectation accepts a range or a whole-diff must_not_flag, nothing in between', () => {
+    const ok = (v: unknown) => EvalExpectation.safeParse(v).success;
+    const range = { file: 'a.ts', start_line: 1, end_line: 3 };
+    // Expected: both types accept a file with a line range.
+    expect(ok({ type: 'must_find', ...range })).toBe(true);
+    expect(ok({ type: 'must_not_flag', ...range })).toBe(true);
+    // Expected: only must_not_flag may cover the whole diff.
+    expect(ok({ type: 'must_not_flag', whole_diff: true })).toBe(true);
+    expect(ok({ type: 'must_find', whole_diff: true })).toBe(false);
+    // Expected: a whole-diff expectation with a range is ambiguous and rejected.
+    expect(ok({ type: 'must_not_flag', whole_diff: true, ...range })).toBe(false);
+    // Expected: a range without its lines is rejected.
+    expect(ok({ type: 'must_find', file: 'a.ts' })).toBe(false);
+  });
+
+  it('EvalCaseInput rejects a blank name; EvalRunInput allows 1 to 5 trials', () => {
+    const input = {
+      name: 'case',
+      input_diff: '',
+      input_meta: { title: null, body: null },
+      expected_output: { type: 'must_not_flag', whole_diff: true },
+      notes: null,
+    };
+    // Expected: a name made of spaces is empty after trimming.
+    expect(EvalCaseInput.safeParse(input).success).toBe(true);
+    expect(EvalCaseInput.safeParse({ ...input, name: '  ' }).success).toBe(false);
+    // Expected: 0 and 6 are outside the allowed number of trials.
+    expect([0, 1, 5, 6].map((trials) => EvalRunInput.safeParse({ trials }).success)).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it('Conformance / MemoryItem', () => {
     expect(() =>
       Conformance.parse({
         spec_id: 's1',
         spec_title: 'Spec',
         items: [{ requirement: 'r', status: 'implemented' }],
         completeness_pct: 80,
-      }),
-    ).not.toThrow();
-    expect(() =>
-      EvalRun.parse({
-        recall: 0.82,
-        precision: 0.91,
-        citation_accuracy: 0.95,
-        traces_passed: 17,
-        traces_total: 20,
-        duration_ms: 12000,
-        cost_usd: 0.23,
-        per_trace: [{ name: 't01', pass: true, expected: 'x', actual: 'x' }],
       }),
     ).not.toThrow();
     expect(() =>

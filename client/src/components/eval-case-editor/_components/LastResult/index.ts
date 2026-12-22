@@ -1,0 +1,1 @@
+export { LastResult } from "./LastResult";

@@ -1,6 +1,6 @@
 {
-  "name": "Agent Context tab shows the not-cloned empty state",
-  "description": "Opens a seeded agent and its Context tab. The seeded repo has clonePath null, so GET /repos/:id/project-docs answers reason not_cloned and the tab shows the 'Repository not cloned yet' empty state with 0 attached paths (SPEC-01 AC-038, EC-09). Also proves GET /agents/:id/context answers (migration 0017 applied). Read-only (no attach, no mutation, no model call).",
+  "name": "Agent Context tab and Project Context page show the not-cloned empty state",
+  "description": "Opens a seeded agent and its Context tab. The seeded repo has clonePath null, so GET /repos/:id/project-docs answers reason not_cloned and the tab shows the 'Repository not cloned yet' empty state with 0 attached paths (SPEC-01 AC-038, EC-09). Also proves GET /agents/:id/context answers (migration 0017 applied). Then opens the Project Context page from the sidebar (AC-100, AC-105). Read-only (no attach, no mutation, no model call).",
   "steps": [
     { "cmd": ["open", "{BASE}/agents"], "label": "load the agents page" },
     { "cmd": ["wait", "--load", "networkidle"], "label": "agents fetch settles" },
@@ -12,6 +12,10 @@
     { "cmd": ["wait", "--load", "networkidle"], "label": "project docs and agent context fetches settle" },
     { "cmd": ["wait", "--text", "Repository not cloned yet"], "label": "uncloned seeded repo shows the not-cloned empty state" },
     { "cmd": ["wait", "--text", "Clone or sync the repository to list its documents"], "label": "empty state says documents come from the clone" },
-    { "cmd": ["wait", "--text", "0 attached"], "label": "no paths attached; the count makes no claim about a total" }
+    { "cmd": ["wait", "--text", "0 attached"], "label": "no paths attached; the count makes no claim about a total" },
+    { "cmd": ["find", "text", "Project Context", "click", "--exact"], "label": "open the Project Context page from the sidebar" },
+    { "cmd": ["wait", "--url", "/context"], "label": "project context route reached" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "docs and usage fetches settle" },
+    { "cmd": ["wait", "--text", "Repository not cloned yet"], "label": "the page shows the same not-cloned empty state" }
   ]
 }

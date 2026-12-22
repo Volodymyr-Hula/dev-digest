@@ -5,6 +5,7 @@ import type {
   AgentContext,
   ProjectDocContent,
   ProjectDocList,
+  ProjectDocUsage,
   SkillContext,
 } from '@devdigest/shared';
 import { getContext } from '../_shared/context.js';
@@ -20,6 +21,7 @@ const PathsBody = z.object({ paths: z.array(z.string()) });
  * Project context (specs/project-context.md): repo Markdown docs attached to agents and skills.
  *   GET /repos/:id/project-docs                → ProjectDocList
  *   GET /repos/:id/project-docs/content?path=  → ProjectDocContent
+ *   GET /project-docs/usage                    → ProjectDocUsage[]
  *   GET|PUT /agents/:id/context                → AgentContext
  *   GET|PUT /skills/:id/context                → SkillContext
  * The agent and skill routes live here, not in `agents/` / `skills/`: this
@@ -43,6 +45,11 @@ export default async function projectContextRoutes(appBase: FastifyInstance) {
       return service.content(workspaceId, req.params.id, req.query.path);
     },
   );
+
+  app.get('/project-docs/usage', async (req): Promise<ProjectDocUsage[]> => {
+    const { workspaceId } = await getContext(container, req);
+    return service.usage(workspaceId);
+  });
 
   app.get('/agents/:id/context', { schema: { params: IdParams } }, async (req): Promise<AgentContext> => {
     const { workspaceId } = await getContext(container, req);

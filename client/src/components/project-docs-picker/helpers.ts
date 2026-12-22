@@ -37,7 +37,7 @@ export function orderRows(docs: ProjectDoc[], attached: string[], listKnown = tr
 }
 
 /** Case-insensitive substring filter on the path (AC-022). */
-export function filterRows(rows: DocRowData[], query: string): DocRowData[] {
+export function filterRows<T extends { path: string }>(rows: T[], query: string): T[] {
   if (!query) return rows;
   const q = query.toLowerCase();
   return rows.filter((r) => r.path.toLowerCase().includes(q));

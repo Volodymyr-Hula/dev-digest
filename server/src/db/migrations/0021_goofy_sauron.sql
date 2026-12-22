@@ -1,0 +1,1 @@
+ALTER TABLE "eval_cases" ADD COLUMN "content_hash" text NOT NULL;

@@ -37,17 +37,21 @@ If a test wouldn't catch a class of regression we care about, we don't write it.
 
 **client** — components render and react to interaction (React Testing Library
 + jsdom). `fetch` is mocked; no API, DB, or browser. Covers the PR-review
-surface (list, diff, findings, run controls) and the agent editor.
+surface (list, diff, findings, run controls), the agent editor and agent evals
+(case editor, run dialog, dashboards, comparison).
 
 **server-unit** — the DB-free majority: adapters, prompt assembly, grounding,
-repo-intel ranking & indexing, pricing, route smoke. The `typecheck` job also
+repo-intel ranking & indexing, pricing, route smoke, and the eval engine
+(`evals-*.test.ts`: diff parsing, fingerprint, scoring, comparison, executor with
+a fake model, contract copies in sync). The `typecheck` job also
 runs on Windows, which doubles as the `@ast-grep/napi` prebuilt gate (install
 fails there if the win32 prebuilt is missing).
 
 **server-integration** — the `*.it.test.ts` files. Each starts a real Postgres
 (pgvector) via testcontainers, builds the Fastify app, migrates + seeds, and
 drives routes end-to-end: reviews + run lifecycle (incl. grounding), agents CRUD,
-repo-intel symbol clamping, pulls comments, settings models. They self-skip when
+repo-intel symbol clamping, pulls comments, settings models, agent evals
+(`evals-{cases,runs,dashboard}`: limits, start/cancel/restart, versions). They self-skip when
 Docker is unavailable.
 
 **reviewer-core** — the pure engine: `toReviewPayload` selection, prompt
