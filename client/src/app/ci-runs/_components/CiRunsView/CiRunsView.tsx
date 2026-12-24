@@ -5,11 +5,12 @@
 import React from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Button, EmptyState, ErrorState, Skeleton } from "@devdigest/ui";
+import { Button, EmptyState, Skeleton } from "@devdigest/ui";
 import { AppShell } from "@/components/app-shell";
 import { CiRunsTable } from "@/components/ci-runs-table";
 import { CiSyncBanner } from "@/components/ci-sync-banner";
 import { useCiRuns, useCiSync } from "@/lib/hooks/ci";
+import { LoadError } from "./_components/LoadError";
 import { RunFilters } from "./_components/RunFilters";
 import { DEFAULT_FILTERS, NO_FILTERS, type FilterValues } from "./constants";
 import { toRunFilters } from "./helpers";
@@ -31,17 +32,14 @@ export function CiRunsView() {
       <Skeleton height={44} />
     </div>
   );
-  const loadError = (retry: () => void) => (
-    <ErrorState title={t("runs.loadErrorTitle")} retryLabel={t("runs.retry")} onRetry={retry} />
-  );
 
   let content: React.ReactNode;
   if (!runs.data) {
-    content = runs.isError ? loadError(() => void runs.refetch()) : loading;
+    content = runs.isError ? <LoadError onRetry={() => void runs.refetch()} /> : loading;
   } else if (!nothingShown) {
     content = <CiRunsTable runs={runs.data} />;
   } else if (!stored.data) {
-    content = stored.isError ? loadError(() => void stored.refetch()) : loading;
+    content = stored.isError ? <LoadError onRetry={() => void stored.refetch()} /> : loading;
   } else if (stored.data.length === 0) {
     content = (
       <EmptyState
