@@ -22,6 +22,7 @@ export type ReviewRow = typeof t.reviews.$inferSelect;
 import * as reviewRepo from './repository/review.repo.js';
 import * as runRepo from './repository/run.repo.js';
 import * as pullRepo from './repository/pull.repo.js';
+import * as memoryRepo from './repository/memory.repo.js';
 
 export class ReviewRepository {
   constructor(private db: Db) {}
@@ -69,7 +70,7 @@ export class ReviewRepository {
     return reviewRepo.getReview(this.db, reviewId);
   }
 
-  /** In-flight runs for a PR (status='running') — the server-side source of
+  /** In-flight runs for a PR (queued or running) — the server-side source of
    *  truth for "which agents are running now". Joined with the agent name. */
   activeRunsForPull(
     workspaceId: string,
@@ -88,15 +89,15 @@ export class ReviewRepository {
     return runRepo.deleteAgentRun(this.db, workspaceId, runId);
   }
 
-  /** Mark a still-running run as cancelled (no-op if it already finished). */
-  cancelRunIfRunning(runId: string): Promise<boolean> {
-    return runRepo.cancelRunIfRunning(this.db, runId);
+  /** Mark a queued or running run as cancelled (no-op if it already finished). */
+  cancelRunIfActive(runId: string): Promise<boolean> {
+    return runRepo.cancelRunIfActive(this.db, runId);
   }
 
-  /** On boot: any run still 'running' is orphaned (its process died / restarted),
-   *  so mark it failed. Prevents permanently stuck "running" runs in the UI. */
-  reapStaleRunningRuns(): Promise<number> {
-    return runRepo.reapStaleRunningRuns(this.db);
+  /** On boot: any run still queued or running is orphaned (its process died /
+   *  restarted), so mark it failed. Prevents permanently stuck runs in the UI. */
+  reapStaleRuns(): Promise<number> {
+    return runRepo.reapStaleRuns(this.db);
   }
 
   /** Delete a whole review (one agent's run) + its findings (cascade), scoped
@@ -123,6 +124,16 @@ export class ReviewRepository {
     return reviewRepo.evalCaseIdsByFinding(this.db, findingIds);
   }
 
+  /** finding id → id of the memory entry learned from it (findings without one are absent). */
+  memoryIdsByFinding(findingIds: string[]): Promise<Map<string, string>> {
+    return memoryRepo.memoryIdsByFinding(this.db, findingIds);
+  }
+
+  /** Store a finding's memory entry unless it has one; returns the stored entry's id. */
+  learnFromFinding(values: memoryRepo.LearnedMemory): Promise<string> {
+    return memoryRepo.learnFromFinding(this.db, values);
+  }
+
   setFindingAccepted(findingId: string, at: Date | null): Promise<FindingRow | undefined> {
     return reviewRepo.setFindingAccepted(this.db, findingId, at);
   }
@@ -133,15 +144,25 @@ export class ReviewRepository {
 
   // ---- observability: agent_runs + run_traces ----------------------------
 
-  /** Create an agent_runs row in `running` state; returns its id (= the runId). */
-  createAgentRun(values: {
+  /** Create the `queued` agent_runs rows of one request (and, for `multi`, their
+   *  parent) in one transaction. `runIds` (= agent_runs.id) follow `agents`. */
+  createReviewRuns(values: {
     workspaceId: string;
-    agentId: string | null;
     prId: string;
-    provider: string | null;
-    model: string | null;
-  }): Promise<string> {
-    return runRepo.createAgentRun(this.db, values);
+    agents: { id: string; name: string; provider: string; model: string }[];
+    multi: boolean;
+  }): Promise<{ multiAgentRunId: string | null; runIds: string[] }> {
+    return runRepo.createReviewRuns(this.db, values);
+  }
+
+  /** Move a queued run to `running`. False when it was cancelled or deleted. */
+  claimQueuedRun(runId: string): Promise<boolean> {
+    return runRepo.claimQueuedRun(this.db, runId);
+  }
+
+  /** Fail a run that never started (no-op unless it is still queued). */
+  failQueuedRun(runId: string, error: string): Promise<boolean> {
+    return runRepo.failQueuedRun(this.db, runId, error);
   }
 
   completeAgentRun(

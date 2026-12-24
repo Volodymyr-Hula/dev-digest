@@ -49,6 +49,8 @@ import { BriefRepository } from '../modules/brief/repository.js';
 import { BriefService } from '../modules/brief/service.js';
 import { EvalsRepository } from '../modules/evals/repository.js';
 import { EvalsService } from '../modules/evals/service.js';
+import { MultiAgentRepository } from '../modules/multi-agent/repository.js';
+import { MultiAgentService } from '../modules/multi-agent/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -110,6 +112,7 @@ export class Container {
   private _onboarding?: OnboardingService;
   private _brief?: BriefService;
   private _evals?: EvalsService;
+  private _multiAgent?: MultiAgentService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -274,6 +277,15 @@ export class Container {
       llm: (provider) => this.llm(provider as Provider),
     });
     return this._evals;
+  }
+
+  /** The multi-agent reads: lazy, cached, narrow deps (no adapters, no LLM). */
+  get multiAgentService(): MultiAgentService {
+    this._multiAgent ??= new MultiAgentService({
+      repo: new MultiAgentRepository(this.db),
+      reads: this.reviewRepo,
+    });
+    return this._multiAgent;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

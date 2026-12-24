@@ -1,5 +1,5 @@
 import type { Container } from '../../platform/container.js';
-import type { FindingActionKind, RunEventKind, RunTrace } from '@devdigest/shared';
+import type { FindingActionKind, RunEventKind, RunRequest, RunTrace } from '@devdigest/shared';
 import { AppError, NotFoundError } from '../../platform/errors.js';
 import type { AgentRow } from '../../db/rows.js';
 import { ReviewRepository } from './repository.js';
@@ -22,7 +22,7 @@ export type { ReviewDto, ReviewDtoFinding } from './helpers.js';
  *   while streaming RunEvents over container.runBus, and on completion writing
  *   the whole log as ONE RunTrace doc + an agent_runs row.
  *
- * Also: the finding accept/dismiss actions. The bulky run execution lives in
+ * Also: the finding accept/dismiss/learn actions. The bulky run execution lives in
  * run-executor; this class keeps the public method surface.
  */
 export class ReviewService {
@@ -37,16 +37,24 @@ export class ReviewService {
   }
 
   // ===========================================================================
-  // Run a review for one or all enabled agents on a PR.
+  // Run a review for one, a chosen set of, or all enabled agents on a PR.
   // ===========================================================================
 
   /**
-   * Resolve which agents to run. `all` → all enabled agents; else a single agent.
+   * Resolve which agents to run. `agentIds` → those agents, once each, in
+   * first-seen order; `all` → all enabled agents; else a single agent.
    */
-  async resolveTargets(
-    workspaceId: string,
-    opts: { agentId?: string; all?: boolean },
-  ): Promise<AgentRow[]> {
+  async resolveTargets(workspaceId: string, opts: RunRequest): Promise<AgentRow[]> {
+    if (opts.agentIds) {
+      const targets: AgentRow[] = [];
+      // A uuid may come in either case; both spellings are one agent.
+      for (const id of new Set(opts.agentIds.map((raw) => raw.toLowerCase()))) {
+        const agent = await this.agents.getById(workspaceId, id);
+        if (!agent) throw new NotFoundError('Agent not found');
+        targets.push(agent);
+      }
+      return targets;
+    }
     if (opts.all) return this.agents.listEnabled(workspaceId);
     if (opts.agentId) {
       const agent = await this.agents.getById(workspaceId, opts.agentId);
@@ -85,27 +93,34 @@ export class ReviewService {
   async cancelRun(runId: string): Promise<void> {
     this.publish(runId, 'info', 'Cancellation requested — stopping…');
     this.container.runBus.cancel(runId);
-    await this.repo.cancelRunIfRunning(runId);
+    await this.repo.cancelRunIfActive(runId);
     this.container.runBus.complete(runId);
   }
 
-  /** Reap runs left 'running' by a previous (now-dead) process. Called on boot. */
+  /** Reap runs left queued or running by a previous (now-dead) process. Called on boot. */
   async reapStaleRuns(): Promise<number> {
-    return this.repo.reapStaleRunningRuns();
+    return this.repo.reapStaleRuns();
   }
 
   /**
-   * Run a review for each target agent. Each agent gets its own runId
+   * Run a review for each requested agent. Each agent gets its own runId
    * (= agent_runs.id) created up-front so the SSE route can be subscribed
-   * before/while the run progresses. A partial failure in one agent does not
+   * before/while the run progresses. A request with `agentIds` also gets one
+   * multi-agent run that owns them. A partial failure in one agent does not
    * abort the others.
    */
   async runReview(
     workspaceId: string,
     prId: string,
-    targets: AgentRow[],
+    request: RunRequest,
     logger?: Logger,
-  ): Promise<{ runs: { run_id: string; agent_id: string; agent_name: string }[]; reviews: ReviewDto[] }> {
+  ): Promise<{
+    multiAgentRunId: string | null;
+    runs: { run_id: string; agent_id: string; agent_name: string }[];
+    reviews: ReviewDto[];
+  }> {
+    // Every agent and the PR are checked before anything is inserted.
+    const targets = await this.resolveTargets(workspaceId, request);
     const pull = await this.repo.getPull(workspaceId, prId);
     if (!pull) throw new NotFoundError('Pull request not found');
     const repo = await this.repo.getRepo(pull.repoId);
@@ -114,19 +129,18 @@ export class ReviewService {
     // Create the agent_run rows up front so a runId is available IMMEDIATELY —
     // the client persists these in global state and subscribes to the SSE
     // stream. The actual (slow) review runs in the background below.
-    const runs: { run_id: string; agent_id: string; agent_name: string }[] = [];
-    const jobs: { agent: AgentRow; runId: string }[] = [];
-    for (const agent of targets) {
-      const runId = await this.repo.createAgentRun({
-        workspaceId,
-        agentId: agent.id,
-        prId,
-        provider: agent.provider,
-        model: agent.model,
-      });
-      runs.push({ run_id: runId, agent_id: agent.id, agent_name: agent.name });
-      jobs.push({ agent, runId });
-    }
+    const { multiAgentRunId, runIds } = await this.repo.createReviewRuns({
+      workspaceId,
+      prId,
+      agents: targets,
+      multi: request.agentIds !== undefined,
+    });
+    const jobs = targets.map((agent, i) => ({ agent, runId: runIds[i]! }));
+    const runs = jobs.map(({ agent, runId }) => ({
+      run_id: runId,
+      agent_id: agent.id,
+      agent_name: agent.name,
+    }));
 
     // Fire-and-forget: the HTTP response returns now with the runIds; reviews
     // are persisted as each agent finishes and the client refetches on SSE done.
@@ -134,7 +148,7 @@ export class ReviewService {
       logger?.error({ prId, err: (err as Error).message }, 'review: background execution crashed');
     });
 
-    return { runs, reviews: [] };
+    return { multiAgentRunId, runs, reviews: [] };
   }
 
   private publish(runId: string, kind: RunEventKind, msg: string, data?: unknown) {
@@ -168,11 +182,17 @@ export class ReviewService {
         if (a) names.set(review.agentId, a.name);
       }
     }
-    const evalCaseIds = await this.repo.evalCaseIdsByFinding(
-      rows.flatMap(({ findings }) => findings.map((f) => f.id)),
-    );
+    const findingIds = rows.flatMap(({ findings }) => findings.map((f) => f.id));
+    const evalCaseIds = await this.repo.evalCaseIdsByFinding(findingIds);
+    const memoryIds = await this.repo.memoryIdsByFinding(findingIds);
     return rows.map(({ review, findings }) =>
-      reviewToDto(review, findings, review.agentId ? names.get(review.agentId) : null, evalCaseIds),
+      reviewToDto(
+        review,
+        findings,
+        review.agentId ? names.get(review.agentId) : null,
+        evalCaseIds,
+        memoryIds,
+      ),
     );
   }
 
