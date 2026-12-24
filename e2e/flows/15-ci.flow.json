@@ -1,0 +1,199 @@
+{
+  "name": "CI Runs and the export wizard without GitHub",
+  "description": "Sidebar CI Runs -> /ci-runs empty state -> Go to agents -> Security Reviewer -> CI tab empty state -> Add to CI opens the wizard at step Target with the demo repository -> Escape closes it. Nothing is exported: no GitHub token, no runner build, no seed change. SPEC-06 AC-001, AC-080, AC-087, AC-099.",
+  "steps": [
+    {
+      "cmd": [
+        "open",
+        "{BASE}/agents"
+      ],
+      "label": "load the agents page (the sidebar is rendered)"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "agents fetch settles"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Security Reviewer"
+      ],
+      "label": "seeded agents are listed"
+    },
+    {
+      "cmd": [
+        "find",
+        "text",
+        "CI Runs",
+        "click",
+        "--exact"
+      ],
+      "label": "click the sidebar item CI Runs (Global section)"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "/ci-runs"
+      ],
+      "label": "CI runs route reached"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "runs fetch and the first sync settle"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "No CI runs yet"
+      ],
+      "label": "no stored run shows the empty state"
+    },
+    {
+      "cmd": [
+        "find",
+        "text",
+        "Go to agents",
+        "click"
+      ],
+      "label": "the empty state leads to the agents"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "/agents"
+      ],
+      "label": "agents route reached"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "agents fetch settles again"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Security Reviewer"
+      ],
+      "label": "agents are listed again"
+    },
+    {
+      "cmd": [
+        "find",
+        "text",
+        "Security Reviewer",
+        "click"
+      ],
+      "label": "open the Security Reviewer agent"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "/agents/"
+      ],
+      "label": "agent editor reached"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--load",
+        "networkidle"
+      ],
+      "label": "agent fetch settles"
+    },
+    {
+      "cmd": [
+        "find",
+        "role",
+        "button",
+        "click",
+        "--name",
+        "CI",
+        "--exact"
+      ],
+      "label": "open the CI tab"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--url",
+        "tab=ci"
+      ],
+      "label": "CI tab is active in the URL"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Not deployed to CI yet"
+      ],
+      "label": "an agent without an installation shows the empty state"
+    },
+    {
+      "cmd": [
+        "find",
+        "role",
+        "button",
+        "click",
+        "--name",
+        "Add to CI"
+      ],
+      "label": "start an export"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Step 1 of 4: Target"
+      ],
+      "label": "the wizard opens at its first step"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "GitHub Actions"
+      ],
+      "label": "GitHub Actions is the target"
+    },
+    {
+      "cmd": [
+        "press",
+        "Escape"
+      ],
+      "label": "Escape closes the wizard"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--fn",
+        "!document.body.innerText.includes('Step 1 of 4')"
+      ],
+      "label": "the wizard is gone"
+    },
+    {
+      "cmd": [
+        "wait",
+        "--text",
+        "Not deployed to CI yet"
+      ],
+      "label": "the CI tab is still open and nothing was exported"
+    }
+  ]
+}
