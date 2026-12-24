@@ -16,6 +16,7 @@ import projectContext from './project-context/routes.js';
 import onboarding from './onboarding/routes.js';
 import brief from './brief/routes.js';
 import evals from './evals/routes.js';
+import ci from './ci/routes.js';
 
 /**
  * Module registry. Each feature module is a Fastify plugin in
@@ -27,7 +28,7 @@ import evals from './evals/routes.js';
  * bundler, and vitest — native dynamic import() of .ts files is not portable.)
  *
  * This is the starter set. Each later milestone adds its own module here
- * (ci/hooks,
+ * (hooks,
  * memory, plugins, …) without touching any other module or the shared schema.
  */
 export const modules: Record<string, FastifyPluginAsync> = {
@@ -48,4 +49,5 @@ export const modules: Record<string, FastifyPluginAsync> = {
   onboarding,
   brief,
   evals,
+  ci,
 };

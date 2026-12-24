@@ -143,6 +143,7 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
             inArray(t.agentRuns.prId, prIds),
             eq(t.agentRuns.status, 'done'),
             isNotNull(t.agentRuns.costUsd),
+            eq(t.agentRuns.source, 'local'),
           ),
         );
       for (const c of costRows) {
