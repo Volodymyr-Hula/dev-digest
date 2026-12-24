@@ -48,4 +48,4 @@ Errors: 404 agent or repository · 409 provider is not OpenRouter (checked befor
 
 - **CI-13** `ci_runs` is unique per repository, run, attempt and slug. Only a `running` row is ever updated; the `agent_runs` insert is in the same transaction and rolls back when no run was written.
 - **CI-14** `running` lives only in `ci_runs`, so the boot reaper does not touch it. When an agent is deleted, its `running` rows become `failed`, `agent deleted`.
-- **CI-15** PR run history, active runs and the PR cost read `source = 'local'` only (`reviews/repository/run.repo.ts`, `pulls/routes.ts`).
+- **CI-15** PR run history, active runs and the PR cost read `source = 'local'` only (`reviews/repository/run.repo.ts`, `pulls/repository.ts`).

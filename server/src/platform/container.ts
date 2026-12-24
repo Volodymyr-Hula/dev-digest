@@ -54,6 +54,8 @@ import type { RunnerBundleSource } from '../modules/ci/types.js';
 import { CiRepository } from '../modules/ci/repository.js';
 import { CiService } from '../modules/ci/service.js';
 import { CiSyncService } from '../modules/ci/sync.js';
+import { PullsRepository } from '../modules/pulls/repository.js';
+import { PullsService } from '../modules/pulls/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -120,6 +122,7 @@ export class Container {
   private _runnerBundle?: RunnerBundleSource;
   private _ci?: CiService;
   private _ciSync?: CiSyncService;
+  private _pulls?: PullsService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -309,6 +312,12 @@ export class Container {
       github: () => this.github(),
     });
     return this._ciSync;
+  }
+
+  /** PR-list reads that already left the legacy `pulls` route handlers. */
+  get pullsService(): PullsService {
+    this._pulls ??= new PullsService({ repo: new PullsRepository(this.db) });
+    return this._pulls;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

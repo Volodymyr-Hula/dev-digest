@@ -432,7 +432,8 @@ The client needs only the contracts and the API table; the runner needs only `Ci
 | `server/src/modules/skills/import.ts` | modify | imports and re-exports the moved function |
 | `server/src/platform/{config,container}.ts`, `server/src/modules/index.ts` | modify | `agentRunnerDist`, getters, registration |
 | `server/src/modules/ci/{constants,types,slug,manifest,workflow,bundle,verify,helpers,repository,service,sync,routes}.ts` | create | the module |
-| `server/src/modules/reviews/repository/run.repo.ts`, `server/src/modules/pulls/routes.ts` | modify | AC-069 |
+| `server/src/modules/reviews/repository/run.repo.ts`, `server/src/modules/pulls/routes.ts`, `server/src/platform/container.ts` | modify | AC-069 |
+| `server/src/modules/pulls/{repository,service}.ts` | create | AC-069: the PR cost query, moved out of the route handler |
 | `agent-runner/src/{index,main,run,manifest,context,artifact}.ts` | modify; `main.ts` create | slug, run identity, new result, safe entry |
 | `agent-runner/scripts/smoke-bundle.mjs`, `agent-runner/package.json` | create; modify | bundle check |
 | `.github/workflows/agent-runner.yml` | create | CI for the package |
@@ -640,9 +641,9 @@ Before T-001: do the steps of "Handoff → Environment". Dependencies are not in
     - Depends on: T-012, T-013. Covers: AC-006, AC-083, NFR-05
     - Check: the four greps of the `onion-architecture` skill show no new hit; typecheck and unit suite exit 0.
 15. **T-015** [backend] [P] Exclude CI runs from PR screens (stream A).
-    - Files: `server/src/modules/reviews/repository/run.repo.ts` (`eq(t.agentRuns.source, 'local')` in `activeRunsForPull` and `listRunsForPull`), `server/src/modules/pulls/routes.ts` (the same condition in the cost query)
+    - Files: `server/src/modules/reviews/repository/run.repo.ts` (`eq(t.agentRuns.source, 'local')` in `activeRunsForPull` and `listRunsForPull`), `server/src/modules/pulls/{repository,service}.ts` (the PR cost query moves here from `routes.ts`, with the same condition), `server/src/modules/pulls/routes.ts` (calls `container.pullsService.costByPr`), `server/src/platform/container.ts` (getter)
     - Covers: AC-069
-    - Check: the diff has three added conditions and nothing else.
+    - Check: three added conditions; the cost query is no longer in the route handler; its result is otherwise unchanged.
 16. **T-016** [frontend] [P] Export wizard (stream D2).
     - Files: `client/src/app/agents/[id]/_components/AgentEditor/_components/CiTab/_components/ExportWizard/**`
     - Depends on: T-005. Props: `agent`, `installations`, `onClose`. The docs link is a constant in the wizard's `constants.ts`; build it from `git remote get-url origin` and the file `docs/export-to-ci.md` on `main`.
@@ -717,7 +718,7 @@ Before T-001: do the steps of "Handoff → Environment". Dependencies are not in
 | Stream | Tasks | Owns exclusively | Starts after |
 |---|---|---|---|
 | **F** foundations | T-001 → T-005 | `vendor/shared` (both), `db/**`, `adapters/mocks.ts`, `modules/ci/{types,constants}.ts`, client hooks, messages, nav, `client/package.json` | — |
-| **A** GitHub + PR filters | T-006, T-015 | `adapters/github/**`, `reviews/repository/run.repo.ts`, `pulls/routes.ts` | T-003 |
+| **A** GitHub + PR filters | T-006, T-015 | `adapters/github/**`, `reviews/repository/run.repo.ts`, `modules/pulls/**` | T-003 |
 | **B** runner | T-007 → T-008 | `agent-runner/**` except docs, `.github/workflows/agent-runner.yml` | T-001 |
 | **C** server module | T-009 → T-014 | `modules/ci/**` (rest), `adapters/runner-bundle/**`, `platform/{config,container,zip}.ts`, `modules/index.ts`, `modules/skills/import.ts` | T-003 |
 | **D1** CI Runs | T-017 | `components/ci-runs-table/**`, `app/ci-runs/**` | T-005 |
@@ -738,7 +739,7 @@ If C is too long for one run, split it after T-011: C1 = T-012, C2 = T-013, then
 | Port | `server/src/vendor/shared/adapters.ts` (`GitHubClient`, `CommitFilesPayload`) + client mirror | new methods | any other `GitHubClient` implementation or fake must add them |
 | Adapter + mock | `server/src/adapters/github/octokit.ts`, `server/src/adapters/mocks.ts` | additions; `commitFiles` | keep both |
 | Shared query | `server/src/modules/reviews/repository/run.repo.ts` | `source = 'local'` in two queries | likely conflict: a multi-agent rewrite of these queries must keep the condition; T-021 `ci-source-filter.it.test.ts` catches a loss |
-| Shared query | `server/src/modules/pulls/routes.ts` | one condition in the cost query | same |
+| Shared query | `server/src/modules/pulls/{repository,service,routes}.ts` | cost query moved to the repository, one condition added | same; a change to the old inline query goes into `PullsRepository.localRunCosts` |
 | Composition | `server/src/platform/{container,config}.ts`, `server/src/modules/index.ts` | getters, one entry | keep both |
 | Nav | `client/src/vendor/ui/nav.ts` | new group GLOBAL | likely conflict: the design puts Multi-Agent Review in the same group; keep one group with both items |
 | Nav test | `client/src/components/app-shell/helpers.test.ts` | one case | keep both |
@@ -789,6 +790,5 @@ Not worth a test: styles, message texts, the documents (T-027 follows them), rea
 |------------|-------|------------------|
 | Spec term "Runner" = one file | `.devdigest/runner/package.json` | Assumption 1; listed in the preview, stays under `.devdigest/` (NFR-10) |
 | C-01 "workflow-differs flag" is a boolean | `CiPreview.workflow_differs` is nullable | the zip path must work without a GitHub token |
-| An edited legacy handler moves its DB calls into a service first (`server/CLAUDE.md`, Gotchas) | `server/src/modules/pulls/routes.ts` (T-015) | one added condition; moving the handler would collide with the multi-agent branch |
 | Test suites named after a module | `server/test/github-adapter-ci.test.ts` | area = adapter; allowed by the naming rule "module, adapter or platform piece" |
 | A POST inside a TanStack query | `useCiSync` | gives the interval, hidden-tab pause and de-duplication for free; the request is idempotent |

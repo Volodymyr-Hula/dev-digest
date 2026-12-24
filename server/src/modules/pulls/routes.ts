@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { PrMeta, PrDetail, GitHubClient, PrReviewComment, SeverityCounts } from '@devdigest/shared';
 import { PrCommentInput } from '@devdigest/shared';
 import * as t from '../../db/schema.js';
@@ -122,7 +122,7 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
       string,
       { id: string; score: number | null; counts?: SeverityCounts }
     >();
-    const costByPr = new Map<string, number>();
+    const costByPr = await container.pullsService.costByPr(prIds);
     if (prIds.length > 0) {
       const reviewRows = await container.db
         .select({ id: t.reviews.id, prId: t.reviews.prId, score: t.reviews.score })
@@ -134,20 +134,6 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
         if (!latestReviewByPr.has(rv.prId)) {
           latestReviewByPr.set(rv.prId, { id: rv.id, score: rv.score });
         }
-      }
-      const costRows = await container.db
-        .select({ prId: t.agentRuns.prId, costUsd: t.agentRuns.costUsd })
-        .from(t.agentRuns)
-        .where(
-          and(
-            inArray(t.agentRuns.prId, prIds),
-            eq(t.agentRuns.status, 'done'),
-            isNotNull(t.agentRuns.costUsd),
-            eq(t.agentRuns.source, 'local'),
-          ),
-        );
-      for (const c of costRows) {
-        if (c.prId && c.costUsd !== null) costByPr.set(c.prId, (costByPr.get(c.prId) ?? 0) + c.costUsd);
       }
       const latest = [...latestReviewByPr.values()];
       if (latest.length > 0) {
