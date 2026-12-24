@@ -16,6 +16,10 @@ export interface CiEnv {
   GITHUB_REPOSITORY?: string;
   PR_NUMBER?: string;
   GITHUB_EVENT_PATH?: string;
+  /** The PR head commit this run reviews (set by the generated workflow). */
+  DEVDIGEST_HEAD_SHA?: string;
+  GITHUB_RUN_ID?: string;
+  GITHUB_RUN_ATTEMPT?: string;
   [key: string]: string | undefined;
 }
 
@@ -30,6 +34,17 @@ export interface PrContext {
   /** True when the PR head is a fork — informational only; the workflow
    *  itself is responsible for never scheduling this job for fork PRs. */
   isFork: boolean;
+  headSha: string;
+  runId: number;
+  runAttempt: number;
+}
+
+function requirePositiveInt(name: string, raw: string | undefined): number {
+  const value = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new RunnerError(`${name} must be a positive integer (got: ${JSON.stringify(raw)})`);
+  }
+  return value;
 }
 
 interface PullRequestEventPayload {
@@ -83,6 +98,15 @@ export function resolvePrContext(
     );
   }
 
+  const headSha = env.DEVDIGEST_HEAD_SHA;
+  if (!headSha || !/^[0-9a-f]{40}$/.test(headSha)) {
+    throw new RunnerError(
+      `DEVDIGEST_HEAD_SHA must be a 40-character commit SHA (got: ${JSON.stringify(headSha)})`,
+    );
+  }
+  const runId = requirePositiveInt('GITHUB_RUN_ID', env.GITHUB_RUN_ID);
+  const runAttempt = requirePositiveInt('GITHUB_RUN_ATTEMPT', env.GITHUB_RUN_ATTEMPT);
+
   return {
     owner,
     repo,
@@ -90,5 +114,8 @@ export function resolvePrContext(
     title: pr?.title ?? '',
     body: pr?.body ?? '',
     isFork: pr?.head?.repo?.fork ?? false,
+    headSha,
+    runId,
+    runAttempt,
   };
 }

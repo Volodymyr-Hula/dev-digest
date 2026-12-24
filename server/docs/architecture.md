@@ -137,7 +137,7 @@ flowchart TD
 
 - The classifier call is recorded as an `agent_runs` row with `kind='intent'` and `agent_id` null (`intent/repository.ts` `createIntentRun`). `agent_runs.kind` is `'review' | 'intent' | 'brief'`, default `review` (`db/schema/runs.ts`); the PR Brief call uses `kind='brief'` the same way (see [PR Brief](#pr-brief)).
 - The run list and the active-run lookup of a PR filter on `kind = 'review'` (`reviews/repository/run.repo.ts:28`, `:54`), so intent runs never appear as agent runs.
-- The PR-list `cost_usd` sums every `done` `agent_runs` row of the PR with a non-null cost and has no `kind` filter (`pulls/routes.ts:138-149`), so intent and brief cost is counted there.
+- The PR-list `cost_usd` sums every `done` `agent_runs` row of the PR with a non-null cost and has no `kind` filter (`pulls/repository.ts` `localRunCosts`; CI runs are left out by `source = 'local'`), so intent and brief cost is counted there.
 - `IntentService.inflight` (a per-PR map of promises) lets a review and a "derive" click on the same PR share one derivation (`intent/service.ts:192`).
 - Stored in `pr_intent` (migration `db/migrations/0016_wild_taskmaster.sql`, schema `db/schema/reviews.ts`): `intent_class`, `rationale`, `confidence`, `sources` (jsonb), `source` (`model` | `user`), `head_sha`, `input_hash`, `provider`, `model`, `run_id` (no FK), `updated_at`; the same migration adds `agent_runs.kind`. The cache key is `(head_sha, input_hash)` (`intent/service.ts:267-274`); `inputHash` covers capped title, description, branch, commits, issues, docs and provider/model, not changed paths or diff stats (`intent/helpers.ts:299`).
 

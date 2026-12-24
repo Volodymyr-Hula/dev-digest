@@ -27,6 +27,7 @@ export async function activeRunsForPull(
         eq(t.agentRuns.prId, prId),
         eq(t.agentRuns.kind, 'review'),
         eq(t.agentRuns.status, 'running'),
+        eq(t.agentRuns.source, 'local'),
       ),
     );
   return rows.map((r) => ({
@@ -52,6 +53,7 @@ export async function listRunsForPull(
         eq(t.agentRuns.workspaceId, workspaceId),
         eq(t.agentRuns.prId, prId),
         eq(t.agentRuns.kind, 'review'),
+        eq(t.agentRuns.source, 'local'),
       ),
     )
     .orderBy(desc(t.agentRuns.ranAt));

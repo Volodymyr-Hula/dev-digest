@@ -21,10 +21,33 @@ export interface FsDeps {
   readDir?: typeof readdirSync;
 }
 
-/** Find the single agent manifest file under `<devdigestDir>/agents/`. */
-export function findManifestPath(devdigestDir: string, deps: FsDeps = {}): string {
+/** Same bound as `CiResultArtifact.agent_slug`. */
+const AGENT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
+
+function assertSlug(slug: string, source: string): string {
+  if (!AGENT_SLUG_PATTERN.test(slug)) {
+    throw new RunnerError(
+      `${source} is not a valid agent slug (${AGENT_SLUG_PATTERN.source}): ${JSON.stringify(slug)}`,
+    );
+  }
+  return slug;
+}
+
+/** The slug the studio named the manifest file after. */
+export function agentSlugFromPath(manifestPath: string): string {
+  return assertSlug(path.basename(manifestPath).replace(/\.ya?ml$/, ''), 'Manifest file name');
+}
+
+/**
+ * The manifest under `<devdigestDir>/agents/`: `<slug>.yaml` when the job names a slug,
+ * otherwise the only one there.
+ */
+export function findManifestPath(devdigestDir: string, deps: FsDeps = {}, slug?: string): string {
   const readDir = deps.readDir ?? readdirSync;
   const agentsDir = path.join(devdigestDir, 'agents');
+  if (slug !== undefined) {
+    return path.join(agentsDir, `${assertSlug(slug, 'DEVDIGEST_AGENT_SLUG')}.yaml`);
+  }
   let entries: string[];
   try {
     entries = readDir(agentsDir) as unknown as string[];
@@ -77,7 +100,7 @@ export function loadAgentManifest(manifestPath: string, deps: FsDeps = {}): Agen
 }
 
 /** Convenience: locate + load + validate in one call. */
-export function loadManifest(devdigestDir: string, deps: FsDeps = {}): AgentManifest {
-  const manifestPath = findManifestPath(devdigestDir, deps);
+export function loadManifest(devdigestDir: string, deps: FsDeps = {}, slug?: string): AgentManifest {
+  const manifestPath = findManifestPath(devdigestDir, deps, slug);
   return loadAgentManifest(manifestPath, deps);
 }

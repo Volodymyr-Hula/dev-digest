@@ -37,6 +37,8 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `useEvalDashboard` / `useEvalAgentDashboard` (evals) | `GET /eval-dashboard` / `GET /agents/:id/eval-dashboard?days=` |
 | `useEvalRun` / `useEvalCompare` (evals) | `GET /eval-runs/:id` / `GET /eval-runs/compare?base=&target=` |
 | `useStartEvalRun` / `useStartEvalRuns` / `useCancelEvalRun` (evals) | `POST /agents/:id/eval-runs {trials}` (one agent / one per agent) / `POST /eval-runs/:id/cancel` |
+| `useCiInstallations` / `useCiRuns` (ci) | `GET /agents/:id/ci-installations` / `GET /ci-runs?days=&agent_id=&repo=&status=&installation_id=` |
+| `useCiPreview` / `useExportToCi` / `useCiSync` (ci) | `POST /agents/:id/ci/preview` / `POST /agents/:id/export-ci` / `POST /ci-runs/sync` (a polling query) |
 
 ## Route table
 
@@ -55,6 +57,7 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `/settings/:section` | `app/settings/[section]/page.tsx` → `SettingsView` | `section` | server page, client view |
 | `/eval` | `app/eval/page.tsx` → `EvalDashboardView` | – | server page, client view |
 | `/eval/agents/:id` | `app/eval/agents/[id]/page.tsx` → `AgentEvalDashboard` | `id`; `?days`, `?run` | server page, client view |
+| `/ci-runs` | `app/ci-runs/page.tsx` → `CiRunsView` | – | server page, client view |
 
 No other `page.tsx` exists (no `/showcase`, no `/settings` index; `/settings` alone is a 404, nav links always target `/settings/api-keys`, `vendor/ui/nav.ts:35`).
 
@@ -152,7 +155,7 @@ Trace drawer: rendered when `prId && ?trace` (page:174-182); its Configuration s
 
 `app/agents/[id]/page.tsx`. Hooks: `useAgents` (left list), `useAgent(id)`, `useUpdateAgent` (23-25).
 
-- `?tab` is validated against `VALID_TABS = ["config", "skills", "context", "evals"]`, fallback `config`. `setTab` writes `?tab=` with `router.replace`. `AgentEditor` renders `SkillsTab`, the context tab or `EvalsTab` for their keys, otherwise `ConfigTab`.
+- `?tab` is validated against `VALID_TABS = ["config", "skills", "context", "evals", "ci"]`, fallback `config`. `setTab` writes `?tab=` with `router.replace`. `AgentEditor` renders `SkillsTab`, the context tab, `EvalsTab` or `CiTab` for their keys, otherwise `ConfigTab`.
 - Error state evaluated first: `isError || (!isLoading && !agent)` → full-screen `ErrorState` "Couldn’t load this agent", retry → `refetch` (40-51). Otherwise a two-pane layout (53+): left = all agents as `AgentCard`s (click → `/agents/:id?tab=<tab>`, toggle → `PUT {enabled}`, 83-91); right = skeleton while loading (96-100) else header (name, `provider/model` badge, `disabled` badge, "Run on a PR…" → `/`, 103-115) + `AgentEditor`.
 - The left "Add → Create from scratch" navigates to `/agents` (78); it does not open the create modal.
 - `ConfigTab` (`AgentEditor/_components/ConfigTab/ConfigTab.tsx`): local form state, reset only when `agent.id` changes (29-39). Save → `PUT /agents/:id` with `name, description, provider, model, system_prompt, strategy, ci_fail_on, repo_intel, enabled` (55-70); success toast with `version` (74) and an inline "Saved (vN)" note (140-142); the cache gets the response via `setQueryData(["agent", id])` + `["agents"]` invalidation (agents:66-67). Model list = `GET /providers/<provider>/models`; the current model is always injected into the options, and an empty loaded list switches the hint to the "key missing" text (41-49, 100-103). `output_schema` is a read-only single-option select (133-135).
@@ -160,6 +163,16 @@ Trace drawer: rendered when `prId && ?trace` (page:174-182); its Configuration s
 - `SkillsTab` (`AgentEditor/_components/SkillsTab/SkillsTab.tsx`): every workspace skill as a checkbox row, sorted by name (= prompt order), filter on name/description/tags, header `{linked} of {total} enabled`. Toggling sends the whole linked id set → `POST /agents/:id/skills {skill_ids}`. Globally disabled skills stay listed (dimmed, "disabled globally"). No reordering — the server orders by skill name.
 - `EvalsTab` (`AgentEditor/_components/EvalsTab/EvalsTab.tsx`, `?tab=evals`): `EvalMetricCards` of the latest run with a link to `/eval/agents/:id`, and the case list (`useEvalCases`, one `CaseRow` each) with run, edit and delete (`window.confirm`). "Run all evals" opens `RunEvalsDialog` (trials 1–5, default 1); it is disabled without active cases or while a run is in progress, when a progress bar and Cancel show. "New eval case" and edit open `CaseEditor` in a `FocusModal`.
 - `AgentCard` always shows `ag.skill_count` (from `GET /agents`).
+
+- `CiTab` (`AgentEditor/_components/CiTab/CiTab.tsx`, `?tab=ci`): installations (`useCiInstallations`), one `InstallationRow` each that expands to `CiRunsTable` (`useCiRuns({installation_id})`), "Fail CI on" (`PUT /agents/:id {ci_fail_on}`), `useCiSync` while mounted (`CiSyncBanner` names the repositories that failed). "Add to CI" opens `ExportWizard` (Target → Preview → Configure → Install); an edited workflow is sent only to its own repository, and a changed option asks whether to regenerate or keep it. "Update CI config" opens `UpdateCiDialog`, which exports to the chosen repositories one after another with their stored settings.
+
+## `/ci-runs` — CI runs
+
+`app/ci-runs/page.tsx` renders `CiRunsView`. Hooks: `useCiRuns(filters)`, `useCiSync` (on open, then every 60 s while the tab is visible; Refresh = `refetch`), `useAgents`, `useRepos`.
+
+- Filters are component state: period (7 days by default), agent, repository, status.
+- States: skeleton → `ErrorState` → "No CI runs yet" with a link to `/agents` (decided by an unfiltered request) → "No runs match these filters" → `CiRunsTable`. A failed sync keeps the stored runs and shows a banner.
+- Job links are rendered only for `https://github.com/` URLs. The PR number links to the studio's PR page when the PR is imported.
 
 ## `/eval` — eval dashboard
 

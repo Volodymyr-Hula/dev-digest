@@ -155,6 +155,13 @@
       "when": 1797166551143,
       "tag": "0021_goofy_sauron",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798111546248,
+      "tag": "0022_jazzy_genesis",
+      "breakpoints": true
     }
   ]
 }

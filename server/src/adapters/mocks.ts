@@ -18,6 +18,10 @@ import type {
   CommitFilesPayload,
   IssueMeta,
   PathPulls,
+  GitHubWorkflowRun,
+  GitHubWorkflowJob,
+  GitHubArtifact,
+  ArtifactDownload,
   GitClient,
   CloneOptions,
   UnifiedDiff,
@@ -36,6 +40,7 @@ import type {
 import { parseUnifiedDiff } from './git/diff-parser.js';
 import { assertShowFileArgs } from './git/show-file-guard.js';
 import type { FetchedFile, RemoteFetcher } from '../modules/skills/types.js';
+import type { RunnerBundle, RunnerBundleSource } from '../modules/ci/types.js';
 import { AppError } from '../platform/errors.js';
 
 /**
@@ -140,6 +145,36 @@ export interface MockGitHubOptions {
    * makes the call throw it (e.g. `Object.assign(new Error('rate limit'), { status: 429 })`).
    */
   pathPulls?: PathPulls[] | Error;
+  /** Canned GitHub Actions / repository data for Export to CI; mutable via `mock.ci`. */
+  ci?: MockGitHubCi;
+}
+
+/** Data behind the Export-to-CI methods. Maps keyed by repository use "owner/name". */
+export interface MockGitHubCi {
+  /** Default 'main'. */
+  defaultBranch?: string;
+  /** File texts keyed `${owner}/${name}:${path}`; a missing key is a 404 (null). */
+  files?: Record<string, string>;
+  /** An already open PR from any branch (findOpenPr); null = none, even after openPullRequest. */
+  openPr?: { url: string } | null;
+  /** Runs per repository, newest first. */
+  runs?: Record<string, GitHubWorkflowRun[]>;
+  /** Jobs per run id. */
+  jobs?: Record<number, GitHubWorkflowJob[]>;
+  /** Artifacts per run id. */
+  artifacts?: Record<number, GitHubArtifact[]>;
+  /** Zip bytes per artifact id; a missing id is 'gone'. */
+  artifactBytes?: Record<number, Uint8Array>;
+  /** PRs per head branch. */
+  branchPulls?: Record<string, { number: number; head_sha: string }[]>;
+  /** Called before every Export-to-CI method; throw to simulate a GitHub error. */
+  onCall?: (call: MockGitHubCall) => void | Promise<void>;
+}
+
+export interface MockGitHubCall {
+  method: string;
+  repo: string;
+  args: unknown[];
 }
 
 const DEFAULT_PATH_PULLS: PathPulls['pulls'] = [
@@ -157,7 +192,21 @@ export class MockGitHubClient implements GitHubClient {
   /** Every listPullsTouchingPaths call, for cache/cap assertions. */
   public pathPullsCalls: { paths: string[]; commitsPerPath: number }[] = [];
 
-  constructor(private opts: MockGitHubOptions = {}) {}
+  /** Every call of an Export-to-CI method (commit and PR included), in order. */
+  public ciCalls: MockGitHubCall[] = [];
+  /** Live: a test may change it between two calls. */
+  public ci: MockGitHubCi;
+
+  constructor(private opts: MockGitHubOptions = {}) {
+    this.ci = opts.ci ?? {};
+  }
+
+  private async ciCall(method: string, repo: RepoRef, ...args: unknown[]): Promise<string> {
+    const call = { method, repo: `${repo.owner}/${repo.name}`, args };
+    this.ciCalls.push(call);
+    await this.ci.onCall?.(call);
+    return call.repo;
+  }
 
   async listPullRequests(_repo: RepoRef): Promise<PrMeta[]> {
     return (
@@ -239,19 +288,73 @@ export class MockGitHubClient implements GitHubClient {
     };
   }
 
-  async openPullRequest(_repo: RepoRef, payload: OpenPrPayload): Promise<{ url: string }> {
+  async openPullRequest(repo: RepoRef, payload: OpenPrPayload): Promise<{ url: string }> {
+    await this.ciCall('openPullRequest', repo, payload);
     this.openedPrs.push(payload);
     return { url: 'https://github.com/mock/mock/pull/1' };
   }
 
-  async commitFiles(_repo: RepoRef, payload: CommitFilesPayload): Promise<{ branch: string }> {
+  async commitFiles(repo: RepoRef, payload: CommitFilesPayload): Promise<{ branch: string }> {
+    await this.ciCall('commitFiles', repo, payload);
     this.committed.push(payload);
     return { branch: payload.branch };
   }
 
-  async findOpenPr(_repo: RepoRef, branch: string): Promise<{ url: string } | null> {
+  async findOpenPr(repo: RepoRef, branch: string): Promise<{ url: string } | null> {
+    await this.ciCall('findOpenPr', repo, branch);
+    if (this.ci.openPr !== undefined) return this.ci.openPr;
     const pr = this.openedPrs.find((p) => p.head === branch);
     return pr ? { url: 'https://github.com/mock/mock/pull/1' } : null;
+  }
+
+  async getDefaultBranch(repo: RepoRef): Promise<string> {
+    await this.ciCall('getDefaultBranch', repo);
+    return this.ci.defaultBranch ?? 'main';
+  }
+
+  async getFileText(repo: RepoRef, path: string, ref: string): Promise<string | null> {
+    const name = await this.ciCall('getFileText', repo, path, ref);
+    return this.ci.files?.[`${name}:${path}`] ?? null;
+  }
+
+  async listWorkflowRuns(
+    repo: RepoRef,
+    workflowFile: string,
+    opts: { page: number; perPage: number },
+  ): Promise<GitHubWorkflowRun[]> {
+    const name = await this.ciCall('listWorkflowRuns', repo, workflowFile, opts);
+    const from = (opts.page - 1) * opts.perPage;
+    return (this.ci.runs?.[name] ?? []).slice(from, from + opts.perPage);
+  }
+
+  async listWorkflowJobs(repo: RepoRef, runId: number): Promise<GitHubWorkflowJob[]> {
+    await this.ciCall('listWorkflowJobs', repo, runId);
+    return this.ci.jobs?.[runId] ?? [];
+  }
+
+  async listRunArtifacts(repo: RepoRef, runId: number): Promise<GitHubArtifact[]> {
+    await this.ciCall('listRunArtifacts', repo, runId);
+    return this.ci.artifacts?.[runId] ?? [];
+  }
+
+  async downloadArtifact(
+    repo: RepoRef,
+    artifactId: number,
+    opts: { maxBytes: number },
+  ): Promise<ArtifactDownload> {
+    await this.ciCall('downloadArtifact', repo, artifactId, opts);
+    const bytes = this.ci.artifactBytes?.[artifactId];
+    if (!bytes) return { ok: false, reason: 'gone' };
+    if (bytes.byteLength > opts.maxBytes) return { ok: false, reason: 'too_large' };
+    return { ok: true, bytes };
+  }
+
+  async listPullsForBranch(
+    repo: RepoRef,
+    branch: string,
+  ): Promise<{ number: number; head_sha: string }[]> {
+    await this.ciCall('listPullsForBranch', repo, branch);
+    return this.ci.branchPulls?.[branch] ?? [];
   }
 
   async getIssue(_repo: RepoRef, n: number): Promise<IssueMeta> {
@@ -277,6 +380,23 @@ export class MockGitHubClient implements GitHubClient {
 
   async currentLogin(): Promise<string> {
     return this.opts.login ?? 'mock-user';
+  }
+}
+
+// ---------- Mock runner bundle ----------
+/** A built agent-runner by default; pass null for "not built". */
+export class MockRunnerBundleSource implements RunnerBundleSource {
+  constructor(
+    public bundle: RunnerBundle | null = {
+      script: '// mock devdigest runner\n',
+      packageJson: '{"type":"commonjs"}\n',
+      size: 25,
+      hash: 'mock-runner-hash',
+    },
+  ) {}
+
+  async read(): Promise<RunnerBundle | null> {
+    return this.bundle;
   }
 }
 
