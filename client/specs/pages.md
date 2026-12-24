@@ -136,7 +136,7 @@ Tab `findings` (`FindingsTab.tsx`):
 - "Review runs": one `ReviewRunAccordion` per review (newest first), the first `defaultOpen` (156-170). Empty state "No findings yet" only when there are no reviews **and** nothing is running (147-154).
 - Inside an open accordion: `VerdictBanner` + `FindingsPanel` (`ReviewRunAccordion.tsx`, `{open && …}`). `FindingsPanel` has a "hide low confidence" toggle (threshold 0.65, `FindingsPanel/constants.ts:6`) and window-level keys `j`/`k` (move focus), `a`/`d` (accept/reject focused finding — the card's "Reject" button is the `dismiss` action, ignored while typing in `INPUT`/`TEXTAREA`) (`FindingsPanel.tsx:34-46`); actions call `POST /findings/:id/(accept|dismiss)` and invalidate `["reviews", prId]` (reviews:157-159).
 - Delete of a run (timeline) and of a review (accordion header) are guarded by `window.confirm` (page:152-155; `ReviewRunAccordion.tsx` delete button).
-- When live streams all close, `onRunDone` invalidates active-runs + run-history and refetches reviews (page:156-160).
+- When live streams all close, or a run leaves the polled active-runs list (on any tab), active runs, run history, reviews and the smart diff are refetched (`invalidateRunResults`).
 
 Tab `diff` (`DiffTab`): file-by-file `DiffViewer` from `pr.files`; comments are hidden until toggled, the toggle only appears when `comments.length > 0`; posting a comment reveals them again (`DiffTab.tsx:22,28-40`). Inline commenting is offered only when `pr.status === "open"` and `prId` is set (page:169; DiffTab:28). Failure → `notify.error` and the error is re-thrown to the composer (DiffTab:36-39).
 
@@ -153,7 +153,7 @@ Trace drawer: rendered when `prId && ?trace` (page:174-182); its Configuration s
 
 ## `/repos/:repoId/multi-agent/:runId` — multi-agent results
 
-`MultiAgentRunView`. State comes only from `GET /multi-agent-runs/:id` and the URL. The query polls every 2 s while an agent run is `queued` or `running`.
+`MultiAgentRunView`. State comes only from `GET /multi-agent-runs/:id` and the URL. The query polls every 2 s while an agent run is `queued` or `running`; each finished agent run marks the PR page's reviews, run history and smart diff stale.
 
 - Header: Configure run link (`?pr=<number>`), Columns / Tabs switch (`?view`), PR, "N agents · parallel · duration total · cost".
 - Columns: per agent the status as text, duration, cost, score, findings, count and View trace. A failed run shows its stored error. A click on a finding opens it expanded in Tabs (`view=tabs&agent=<run id>&finding=<id>` in one `router.replace`).

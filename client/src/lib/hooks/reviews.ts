@@ -3,9 +3,10 @@
 "use client";
 
 import React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, API_BASE } from "../api";
 import { notify } from "../toast";
+import { smartDiffKey } from "./smart-diff";
 import type {
   FindingActionKind,
   PrReviewComment,
@@ -13,6 +14,14 @@ import type {
   RunEvent,
   RunSummary,
 } from "@devdigest/shared";
+
+/** Refresh everything on the PR page that a finished agent run changes. */
+export function invalidateRunResults(qc: QueryClient, prId: string) {
+  qc.invalidateQueries({ queryKey: ["pr-active-runs", prId] });
+  qc.invalidateQueries({ queryKey: ["pr-runs", prId] });
+  qc.invalidateQueries({ queryKey: ["reviews", prId] });
+  qc.invalidateQueries({ queryKey: smartDiffKey(prId) });
+}
 
 // ---- Active (in-flight) runs — server-side source of truth ----
 export interface ActiveRun {
@@ -23,14 +32,29 @@ export interface ActiveRun {
 }
 
 /** In-flight runs for a PR, from the server (agent_runs that are queued or running).
-   Survives reloads/devices; polls while anything is running so it self-clears. */
+   Survives reloads/devices; polls while anything is running so it self-clears.
+   A run that leaves the list has finished: its results are refreshed on any tab of the PR
+   page, also when no event stream is open. */
 export function usePrActiveRuns(prId: string | null | undefined) {
-  return useQuery({
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: ["pr-active-runs", prId],
     queryFn: () => api.get<ActiveRun[]>(`/pulls/${prId}/runs/active`),
     enabled: !!prId,
     refetchInterval: (query) => ((query.state.data?.length ?? 0) > 0 ? 4000 : false),
   });
+
+  const { data } = query;
+  const seen = React.useRef<{ prId: string; runIds: string[] } | null>(null);
+  React.useEffect(() => {
+    if (!prId || !data) return;
+    const runIds = data.map((r) => r.run_id);
+    const before = seen.current?.prId === prId ? seen.current.runIds : [];
+    seen.current = { prId, runIds };
+    if (before.some((id) => !runIds.includes(id))) invalidateRunResults(qc, prId);
+  }, [qc, prId, data]);
+
+  return query;
 }
 
 // ---- Full run history for a PR (every agent_runs row, any status) ----

@@ -33,6 +33,10 @@
     "noMatchTitle": "No findings match",
     "noMatchBody": "Adjust the filters above, or run a review to generate findings."
   },
+  "findingsTab": {
+    "emptyTitle": "No findings yet",
+    "emptyBody": "Run a review to generate findings. Use Run Review ▾ above (tick the agents to run)."
+  },
   "runReview": {
     "configureAgents": "Configure agents…",
     "running": "Running…",

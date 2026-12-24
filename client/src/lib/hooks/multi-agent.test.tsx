@@ -121,6 +121,55 @@ describe("useMultiAgentRun — the results page follows a run without a reload (
   });
 });
 
+describe("a finished agent run refreshes the PR page's cached results", () => {
+  const KEYS = ["reviews", "pr-runs", "smart-diff"];
+  const cachePrPage = () => {
+    for (const key of KEYS) for (const pr of ["pr-482", "pr-other"]) client.setQueryData([key, pr], []);
+  };
+  const stale = (pr: string) => KEYS.filter((key) => client.getQueryState([key, pr])?.isInvalidated);
+
+  it("marks reviews, run history and smart diff stale each time a column finishes, for this PR only", async () => {
+    let server = run(["running", "queued"]);
+    handler = () => ({ body: server });
+    cachePrPage();
+    renderHook(() => useMultiAgentRun("m1"), { wrapper });
+    await flush(3000);
+    // Nothing has finished yet, so the cached results are still right.
+    expect(stale("pr-482")).toEqual([]);
+
+    server = run(["done", "running"]);
+    await flush(3000);
+    // The first agent stored its review.
+    expect(stale("pr-482")).toEqual(KEYS);
+
+    cachePrPage();
+    server = run(["done", "failed"]);
+    await flush(3000);
+    // The last agent run ended too, even though it failed.
+    expect(stale("pr-482")).toEqual(KEYS);
+    // Another PR's cache is not touched.
+    expect(stale("pr-other")).toEqual([]);
+  });
+
+  it("does the same when the page opens on a run that already finished", async () => {
+    handler = () => ({ body: run(["done", "done"]) });
+    cachePrPage();
+    renderHook(() => useMultiAgentRun("m1"), { wrapper });
+    await flush(50);
+    // The run ended while nobody watched it.
+    expect(stale("pr-482")).toEqual(KEYS);
+  });
+
+  it("starting a run marks them stale, so a run that ends unwatched is not hidden by the cache", async () => {
+    handler = () => ({ body: { multi_agent_run_id: "m2", runs: [] } });
+    cachePrPage();
+    const { result } = renderHook(() => useStartMultiAgentRun(), { wrapper });
+    await act(async () => void (await result.current.mutateAsync({ prId: "pr-482", agentIds: ["a"] })));
+    // The next visit to the PR page reads all three again.
+    expect(stale("pr-482")).toEqual(KEYS);
+  });
+});
+
 describe("estimates and the latest run", () => {
   it("reads the estimates from GET /agents/run-estimates", async () => {
     const estimates = [{ agent_id: "a", avg_duration_ms: 8200, avg_cost_usd: 0.06, sample_size: 10 }];

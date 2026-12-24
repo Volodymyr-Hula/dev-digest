@@ -79,9 +79,10 @@ Rules the code follows:
 | `["pulls", repoId]` | `usePulls` core:102, polls 60 s | `useRefreshRepo` (88) |
 | `["pull", prId]` | `usePullDetail` core:114 | nothing in code |
 | `["agents"]`, `["agent", id]` | `useAgents`, `useAgent` | create/update/delete (agents:38,66,77); update also **sets** `["agent", id]` (67); delete **removes** it (78) |
-| `["reviews", prId]` | `usePrReviews` reviews:51 | `useDeleteRun` (68), `useDeleteReview`, `useFindingAction` (only if `prId` passed) |
-| `["pr-runs", prId]` | `usePrRuns` reviews:40, polls 4 s while any run `queued` or `running` | `useDeleteRun`, `useStartMultiAgentRun`; page `invalidateRunHistory` on run done |
-| `["pr-active-runs", prId]` | `usePrActiveRuns` reviews:28, polls 4 s while non-empty | `useStartMultiAgentRun`; page `invalidateActiveRuns` (after run done) |
+| `["reviews", prId]` | `usePrReviews` reviews:51 | `useDeleteRun`, `useDeleteReview`, `useFindingAction` (only if `prId` passed), `invalidateRunResults` |
+| `["pr-runs", prId]` | `usePrRuns` reviews:40, polls 4 s while any run `queued` or `running` | `useDeleteRun`, `invalidateRunResults` |
+| `["pr-active-runs", prId]` | `usePrActiveRuns` reviews:28, polls 4 s while non-empty | `invalidateRunResults` |
+| `["smart-diff", prId]` | `useSmartDiff` (`GET /pulls/:id/smart-diff`); key helper `smartDiffKey` | `invalidateRunResults` |
 | `["agent-run-estimates"]` | `useAgentRunEstimates` (`multi-agent.ts`; `GET /agents/run-estimates`) | nothing |
 | `["multi-agent-latest", prId]` | `useLatestMultiAgentRun` (`GET /pulls/:id/multi-agent`; `enabled` only with a `prId`) | `useStartMultiAgentRun` |
 | `["multi-agent-run", id]` | `useMultiAgentRun` (`GET /multi-agent-runs/:id`), polls 2 s while a column is `queued` or `running` | `useFindingAction` and the eval-case mutations (`invalidateFindings`), by prefix |
@@ -106,7 +107,7 @@ Two complementary channels, both keyed on the server's `agent_runs` rows:
 
 - **Polling = source of truth for "is a run in flight".** `usePrActiveRuns` returns `GET /pulls/:id/runs/active`; it refetches every 4 s while the list is non-empty and stops when empty (`reviews.ts:33`). The PR page derives `liveRunIds` / `reviewRunning` from it (`[number]/page.tsx:48-49`), so state survives reload and device change. `usePrRuns` does the same for the timeline (`reviews.ts:45-46`).
 - **SSE = the live log only.** `useRunEvents(runIds)` (`reviews.ts:168`) opens one `EventSource` per run at `${API_BASE}/runs/:id/events`, listens on default `message` plus named `info|tool|result|error` events (`reviews.ts:197-199`), accumulates `RunEvent[]`, and sets `running=false` when all streams error/close (`reviews.ts:200-204`). An `error`-kind event also raises a toast (`reviews.ts:189`), because runtime agent failures never pass through the query/mutation error handlers. Non-JSON frames are ignored.
-- **Completion handoff.** `RunStatus` renders the stream via `LiveLogStream` and calls `onDone` on the `running` true→false edge (`RunStatus.tsx`, effect on `running`). The page's `onRunDone` then invalidates active-runs and run-history and refetches reviews (`[number]/page.tsx:156-160`) — that is how the final findings appear without reload.
+- **Completion handoff.** `RunStatus` renders the stream via `LiveLogStream` and calls `onDone` on the `running` true→false edge (`RunStatus.tsx`, effect on `running`). The page's `onRunDone` then calls `invalidateRunResults` (`reviews.ts`: active runs, run history, reviews, smart diff) — that is how the final findings appear without reload. The stream is open only on the Agent runs tab, so the same helper also runs when a run leaves the polled `usePrActiveRuns` list (any tab), when an agent run in `useMultiAgentRun` finishes or is already finished on load (results page), and when `useStartMultiAgentRun` succeeds (the run may end while no page watches it).
 - `RunTraceDrawer` (`components/run-trace-drawer`, shared by the PR page and the multi-agent results page) can stream too (`useRunEvents(running ? [runId] : [])`). The PR page never passes `running`, so the drawer there always shows the persisted trace.
 - The multi-agent results page follows a run by polling only and passes `running` to its single drawer. One stream per agent would use up the browser's ~6 HTTP/1.1 connections per host.
 - CSP `connect-src` allows only `'self'` + `API_BASE` (`next.config.mjs`), which covers both fetch and `EventSource`.

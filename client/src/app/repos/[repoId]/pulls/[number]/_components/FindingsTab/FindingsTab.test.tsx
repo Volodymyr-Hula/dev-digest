@@ -42,7 +42,7 @@ const RUNS = [
   ]),
 ];
 
-function renderTab() {
+function renderTab(runs = RUNS) {
   return render(
     <NextIntlClientProvider locale="en" messages={{ prReview: messages }}>
       <FindingsTab
@@ -50,7 +50,7 @@ function renderTab() {
         liveRunIds={[]}
         reviewRunning={false}
         lethalTrifecta={[]}
-        runs={RUNS}
+        runs={runs}
         prRuns={[]}
         prCommits={[]}
         cancelMutation={{ mutate: vi.fn(), isPending: false } as never}
@@ -61,6 +61,15 @@ function renderTab() {
     </NextIntlClientProvider>,
   );
 }
+
+describe("FindingsTab empty state", () => {
+  it("without reviews, says how to get findings (texts come from the messages file)", () => {
+    renderTab([]);
+    // Title and hint are both visible, and equal the prReview messages.
+    expect(screen.getByText(messages.findingsTab.emptyTitle)).toBeInTheDocument();
+    expect(screen.getByText(messages.findingsTab.emptyBody)).toBeInTheDocument();
+  });
+});
 
 describe("FindingsTab severity counters", () => {
   it("each run card has its own counters, scoped to that card", () => {
