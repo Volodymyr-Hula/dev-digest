@@ -86,6 +86,7 @@ function invalidateEvalData(qc: QueryClient, agentId?: string) {
 /** A finding's `eval_case_id` changes when a case is created, saved or deleted. */
 function invalidateFindings(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ["reviews"] });
+  qc.invalidateQueries({ queryKey: ["multi-agent-run"] });
 }
 
 // ---- Case mutations ----

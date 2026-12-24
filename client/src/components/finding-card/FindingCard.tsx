@@ -22,6 +22,7 @@ import { SEV_COLOR, SEV_COLOR_FALLBACK } from "./constants";
 import { lineLabel } from "./helpers";
 import { githubBlobUrl } from "@/lib/github-urls";
 import { EvalCaseAction } from "./_components/EvalCaseAction";
+import { LearnAction } from "./_components/LearnAction";
 import { s } from "./styles";
 
 export function FindingCard({
@@ -32,6 +33,8 @@ export function FindingCard({
   pending,
   repoFullName,
   headSha,
+  severityLabel,
+  learn,
 }: {
   f: FindingRecord;
   focused?: boolean;
@@ -40,6 +43,10 @@ export function FindingCard({
   pending?: boolean;
   repoFullName?: string | null;
   headSha?: string | null;
+  /** Show the severity as text next to its icon. */
+  severityLabel?: boolean;
+  /** Offer the "Learn" action. */
+  learn?: boolean;
 }) {
   const t = useTranslations("prReview");
   const [expanded, setExpanded] = React.useState(defaultExpanded ?? false);
@@ -56,7 +63,7 @@ export function FindingCard({
     <div data-finding-id={f.id} style={s.card(!!focused, sevColor, muted)}>
       <div onClick={() => setExpanded((e) => !e)} style={s.header}>
         <div style={s.badgeWrap}>
-          <SeverityBadge severity={f.severity as Severity} compact />
+          <SeverityBadge severity={f.severity as Severity} compact={!severityLabel} />
         </div>
         <div style={s.headerMain}>
           <div style={s.titleRow}>
@@ -110,6 +117,7 @@ export function FindingCard({
             >
               {t("finding.dismiss")}
             </Button>
+            {learn && <LearnAction f={f} pending={pending} onAction={onAction} />}
             <EvalCaseAction f={f} />
           </div>
         </div>

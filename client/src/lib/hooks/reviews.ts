@@ -10,7 +10,6 @@ import type {
   FindingActionKind,
   PrReviewComment,
   ReviewRecord,
-  ReviewRunResponse,
   RunEvent,
   RunSummary,
 } from "@devdigest/shared";
@@ -23,7 +22,7 @@ export interface ActiveRun {
   ran_at: string | null;
 }
 
-/** In-flight runs for a PR, from the server (agent_runs where status='running').
+/** In-flight runs for a PR, from the server (agent_runs that are queued or running).
    Survives reloads/devices; polls while anything is running so it self-clears. */
 export function usePrActiveRuns(prId: string | null | undefined) {
   return useQuery({
@@ -35,15 +34,17 @@ export function usePrActiveRuns(prId: string | null | undefined) {
 }
 
 // ---- Full run history for a PR (every agent_runs row, any status) ----
-/** All runs for a PR — done, failed (with error), cancelled, running. Survives
-   reload (DB-backed). Polls while anything is running so it self-updates. */
+/** All runs for a PR — done, failed (with error), cancelled, running, queued. Survives
+   reload (DB-backed). Polls while anything is queued or running so it self-updates. */
 export function usePrRuns(prId: string | null | undefined) {
   return useQuery({
     queryKey: ["pr-runs", prId],
     queryFn: () => api.get<RunSummary[]>(`/pulls/${prId}/runs`),
     enabled: !!prId,
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((r) => r.status === "running") ? 4000 : false,
+      (query.state.data ?? []).some((r) => r.status === "running" || r.status === "queued")
+        ? 4000
+        : false,
   });
 }
 
@@ -114,27 +115,6 @@ export function useCreatePrComment(prId: string | null | undefined) {
   });
 }
 
-// ---- Run a review (all enabled agents or a specific agent) ----
-export interface RunReviewInput {
-  prId: string;
-  agentId?: string;
-  all?: boolean;
-}
-
-export function useRunReview() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ prId, agentId, all }: RunReviewInput) =>
-      api.post<ReviewRunResponse>(`/pulls/${prId}/review`, {
-        ...(agentId ? { agentId } : {}),
-        ...(all ? { all } : {}),
-      }),
-    onSuccess: (_d, { prId }) => {
-      qc.invalidateQueries({ queryKey: ["reviews", prId] });
-    },
-  });
-}
-
 // ---- Finding actions (accept/dismiss) ----
 export function useFindingAction() {
   const qc = useQueryClient();
@@ -156,6 +136,7 @@ export function useFindingAction() {
       ),
     onSuccess: (_d, { prId }) => {
       if (prId) qc.invalidateQueries({ queryKey: ["reviews", prId] });
+      qc.invalidateQueries({ queryKey: ["multi-agent-run"] });
     },
   });
 }
