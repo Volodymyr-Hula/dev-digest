@@ -1,8 +1,9 @@
-import { pgTable, uuid, text, jsonb, timestamp, doublePrecision, integer, vector, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, jsonb, timestamp, doublePrecision, integer, vector, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { now } from './_shared';
 import { workspaces } from './core';
 import { repos } from './repos';
 import { skills } from './skills';
+import { findings } from './reviews';
 
 // ============================================================ Knowledge / RAG
 
@@ -22,11 +23,18 @@ export const memory = pgTable(
     embedding: vector('embedding', { dimensions: 1536 }),
     confidence: doublePrecision('confidence'),
     sources: jsonb('sources'),
+    /** The finding this entry was learned from; one entry per finding. */
+    sourceFindingId: uuid('source_finding_id').references(() => findings.id, {
+      onDelete: 'set null',
+    }),
     createdAt: now(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   },
-  (t) => ({ wsIdx: index('memory_ws_idx').on(t.workspaceId) }),
+  (t) => ({
+    wsIdx: index('memory_ws_idx').on(t.workspaceId),
+    sourceFindingUq: uniqueIndex('memory_source_finding_uq').on(t.sourceFindingId),
+  }),
 );
 
 export const conventions = pgTable(
