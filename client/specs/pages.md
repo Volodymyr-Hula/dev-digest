@@ -24,8 +24,10 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `useAgentSkills` / `useSetAgentSkills` (skills) | `GET /agents/:id/skills` / `POST /agents/:id/skills {skill_ids}` |
 | `usePrReviews` reviews:51 | `GET /pulls/:prId/reviews` |
 | `usePrRuns` / `usePrActiveRuns` reviews:40,28 | `GET /pulls/:prId/runs` / `…/runs/active` |
-| `useRunReview` reviews:124 | `POST /pulls/:prId/review {agentId}` or `{all:true}` |
-| `useFindingAction` reviews:139 | `POST /findings/:id/accept` or `/dismiss` |
+| `useStartMultiAgentRun` (multi-agent) | `POST /pulls/:prId/review {agentIds}` |
+| `useMultiAgentRun` / `useLatestMultiAgentRun` (multi-agent) | `GET /multi-agent-runs/:id` / `GET /pulls/:prId/multi-agent` |
+| `useAgentRunEstimates` (multi-agent) | `GET /agents/run-estimates` |
+| `useFindingAction` reviews:139 | `POST /findings/:id/accept`, `/dismiss` or `/learn` |
 | `useCancelRun` / `useDeleteRun` / `useDeleteReview` reviews:74,60,81 | `POST /runs/:id/cancel` / `DELETE /runs/:id` / `DELETE /reviews/:id` |
 | `usePrComments` / `useCreatePrComment` reviews:91,108 | `GET` / `POST /pulls/:prId/comments` |
 | `useRunTrace` trace:12 | `GET /runs/:id/trace` |
@@ -47,6 +49,8 @@ Hook → endpoint map (`lib/hooks/*`, all via `api.*` → `apiFetch`):
 | `/repos/:repoId/pulls` | `pulls/page.tsx` | `repoId`; `?status` | client |
 | `/repos/:repoId/pulls/:number` | `pulls/[number]/page.tsx` | `repoId`, `number`; `?tab`, `?trace`, `?file`, `?line` | client |
 | `/repos/:repoId/conventions` | `app/repos/[repoId]/conventions/page.tsx` → `ConventionsView` | `repoId` | client |
+| `/repos/:repoId/multi-agent` | `app/repos/[repoId]/multi-agent/page.tsx` → `ConfigureRunView` | `repoId`; `?pr` | server page, client view |
+| `/repos/:repoId/multi-agent/:runId` | `app/repos/[repoId]/multi-agent/[runId]/page.tsx` → `MultiAgentRunView` | `repoId`, `runId`; `?view`, `?agent`, `?finding`, `?trace` | server page, client view |
 | `/repos/:repoId/context` | `app/repos/[repoId]/context/page.tsx` → `ProjectContextView` | `repoId`; `?doc` | server page, client view |
 | `/agents` | `app/agents/page.tsx` → `AgentsListView` | – | server page, client view |
 | `/agents/:id` | `app/agents/[id]/page.tsx` | `id`; `?tab` | client |
@@ -104,7 +108,7 @@ States (evaluated in this order):
 
 ## `/repos/:repoId/pulls/:number` — PR detail
 
-`pulls/[number]/page.tsx`. Every PR API is keyed by the row **uuid**, so the page resolves `number → id` from the cached `usePulls(repoId)` list (33-36). Hooks: `usePullDetail(prId)` (disabled while `prId` is null, core:118), `usePrReviews`, `usePrActiveRuns`, `usePrRuns`, `useDeleteRun`, `useCancelRun` (35-50); children add `useAgents`, `useRunReview`, `useFindingAction`, `useDeleteReview`, `usePrComments`, `useCreatePrComment`, `useRunTrace`, `useRunEvents`.
+`pulls/[number]/page.tsx`. Every PR API is keyed by the row **uuid**, so the page resolves `number → id` from the cached `usePulls(repoId)` list (33-36). Hooks: `usePullDetail(prId)` (disabled while `prId` is null, core:118), `usePrReviews`, `usePrActiveRuns`, `usePrRuns`, `useDeleteRun`, `useCancelRun` (35-50); children add `useAgents`, `useAgentRunEstimates`, `useStartMultiAgentRun`, `useFindingAction`, `useDeleteReview`, `usePrComments`, `useCreatePrComment`, `useRunTrace`, `useRunEvents`.
 
 State in URL: `?tab=` (default `overview`, **not validated**, 60) and `?trace=<runId>` (61). Both are changed with `router.replace`, other params preserved (62-67). An unknown `?tab` renders the header and no body, because each tab body is gated by `tab === "<name>"` (137,139,164). Valid tabs (`PrDetailHeader.tsx:111-120`): `overview`, `findings` (label "Agent runs", count badge = total findings), `diff` ("Files changed", count = `pr.files_count`).
 
@@ -115,9 +119,9 @@ Page states, in order:
 3. `isError || !pr` → full-screen `ErrorState` "Couldn't load this pull request"; body = `ApiError.message` or ``PR #n could not be loaded.`` (110-121). A `:number` that is not in the PR list ends here (`prId` null → `pr` undefined).
 4. Otherwise `PrDetailHeader` + the active tab body (123-172).
 
-Header (`PrDetailHeader.tsx`): number, title, author, `branch → base`, `+additions −deletions`, status badge; "View on GitHub" (disabled until `repoFullName` known, opens `noopener,noreferrer`); `RunReviewDropdown` only when `prId` is set (93). `merged`/`closed` PRs show a warning banner (102) and a dimmed dropdown trigger but can still be reviewed (`RunReviewDropdown.tsx:63-72`).
+Header (`PrDetailHeader.tsx`): number, title, author, `branch → base`, `+additions −deletions`, status badge; "View on GitHub" (disabled until `repoFullName` known, opens `noopener,noreferrer`); `RunReviewDropdown` only when `prId` is set (93). `merged`/`closed` PRs show a warning banner (102) and a dimmed dropdown trigger but can still be reviewed.
 
-Run review: `RunReviewDropdown` offers "Run all" (`{all:true}`, only enabled agents) and one item per agent regardless of `enabled` (`RunReviewDropdown.tsx:54-61`). Starting a run switches to the `findings` tab (page:132) and invalidates `["pr-active-runs", prId]` (133); `useRunReview` itself invalidates `["reviews", prId]` (reviews:133).
+Run review: `RunReviewDropdown` is a popover with one checkbox per agent (name, estimated duration, "disabled" label). Opening it ticks exactly the enabled agents; Clear unticks all; Escape or a click outside closes it, and Escape returns focus to the trigger. "Run multi-agent review (N)" posts the ticked ids as `{agentIds}` and opens `/repos/:repoId/multi-agent/:runId`; a rejected request keeps the popover and the ticks. Without agents it shows a link to `/agents` instead.
 
 Tab `overview` (`OverviewTab`): first the PR Brief section (`PrBriefSection`: `GET /pulls/:id/brief` on mount, never a POST; Generate / Refresh → `POST /pulls/:id/brief`; summary, Risk areas, Review focus, outdated badge when `stale`; a failed POST keeps the previous brief and shows an inline error with Retry) and the verdict banner of the newest review with a verdict, then Intent, Blast radius, Prior PRs and the PR body as plain text in a `Description` section only when the body is non-empty. A risk ref or focus item on a changed file calls `openFile(file, line)`, which sets `tab=diff`, `file`, `line` in one `router.replace`; a file outside the PR's diff shows "File not in this PR's diff" and changes nothing. Details: [ui-architecture.md](../docs/ui-architecture.md#pr-brief-overview-tab).
 
@@ -137,6 +141,26 @@ Tab `findings` (`FindingsTab.tsx`):
 Tab `diff` (`DiffTab`): file-by-file `DiffViewer` from `pr.files`; comments are hidden until toggled, the toggle only appears when `comments.length > 0`; posting a comment reveals them again (`DiffTab.tsx:22,28-40`). Inline commenting is offered only when `pr.status === "open"` and `prId` is set (page:169; DiffTab:28). Failure → `notify.error` and the error is re-thrown to the composer (DiffTab:36-39).
 
 Trace drawer: rendered when `prId && ?trace` (page:174-182); its Configuration section lists `skills_used` as `name vN` links to `/skills/:id` (the skill texts sit in the "Skills (dynamic)" prompt block); `findings`/`agentName` come from the matching review by `run_id`; close removes `?trace`. It shows the persisted trace, not a live stream ([why](../docs/ui-architecture.md#live-run-updates-sse--polling)).
+
+## `/repos/:repoId/multi-agent` — Configure run
+
+`ConfigureRunView`, reached from the sidebar item "Multi-Agent Review" (GLOBAL group). Hooks: `usePulls`, `useAgents`, `useAgentRunEstimates`, `useLatestMultiAgentRun`, `useStartMultiAgentRun`.
+
+- The PR is kept in `?pr=<number>`. Without a known PR the agent list is replaced by "Pick a pull request first" and the run button is disabled.
+- Each agent shows a checkbox, name, "disabled" label, description, and estimated duration and cost ("—" when unknown). A new PR resets the ticks to the enabled agents. "Select all" ticks every enabled agent and leaves disabled ones alone.
+- Totals (`lib/run-estimates.ts`): cost is the sum of the known estimates; duration is the larger of the longest estimate and the sum divided by 4 (`RUN_CONCURRENCY`, which mirrors the server's limit). They are marked partial when a ticked agent lacks an estimate. A failed estimates request does not block a run.
+- A PR that already has a run shows a link to its latest one. A failed PR or agent list shows an error with Retry.
+
+## `/repos/:repoId/multi-agent/:runId` — multi-agent results
+
+`MultiAgentRunView`. State comes only from `GET /multi-agent-runs/:id` and the URL. The query polls every 2 s while an agent run is `queued` or `running`.
+
+- Header: Configure run link (`?pr=<number>`), Columns / Tabs switch (`?view`), PR, "N agents · parallel · duration total · cost".
+- Columns: per agent the status as text, duration, cost, score, findings, count and View trace. A failed run shows its stored error. A click on a finding opens it expanded in Tabs (`view=tabs&agent=<run id>&finding=<id>` in one `router.replace`).
+- Tabs: an own `role="tablist"` (arrow keys, Home, End), review summary, and `FindingCard`s with Accept, Reject, Learn and the eval-case action.
+- "Where agents disagree", under both views: every location group with one verdict per agent; "did not flag" and "no result" carry no reason. "Show only conflicts" filters it. With fewer than two `done` agents only a message is shown.
+- Trace drawer (`?trace=<run id>`): the only event stream of the page, open only for a queued or running agent.
+- 404 and 422 show "Run not found" with a link to Configure run; other errors show Retry.
 
 ## `/agents` — agent list
 

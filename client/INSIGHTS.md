@@ -7,12 +7,13 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
-- **Give a new child under `RunTraceDrawer/_components/` its own `styles.ts`; don't copy a sibling's `import { s } from "../../styles"`** — `TraceBody` climbs out of its folder but is baselined, so the copy looks fine yet depcruise reports the new file as a fresh `no-climb-out-of-component-folder` error. Evidence: `RunTraceDrawer/_components/SpecsRead/styles.ts`; `.dependency-cruiser-known-violations.json` (TraceBody row). (2026-12-06)
 - **Don't size an auto-growing `<textarea rows={n}>` inside a `display:flex` row that has `maxHeight` — give it an explicit `height` and `alignItems:"flex-start"`** — the default `align-items: stretch` stretches the textarea to the clamped box height (520px), so with `overflowY:hidden` every line past ~25 was silently cut off while the line-number gutter kept counting. Evidence: `src/app/skills/[id]/_components/SkillEditor/_components/ConfigTab/_components/BodyEditor/styles.ts` `textareaHeight`; imported 504-line skill showed only 25 lines. (2026-11-24)
 - **Don't pair `borderColor`/`borderWidth` with `borderLeft*` in an inline style that changes on rerender — use the four per-side longhands** — `borderColor`/`borderWidth` are shorthands too; React logs `Updating a style property during rerender (borderColor) when a conflicting property is set (borderLeftColor)` once the value toggles (e.g. on focus). Evidence: `src/components/finding-card/styles.ts:5-16`. (2026-11-20)
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Host checkboxes in an own popover, not in the `@devdigest/ui` `Dropdown`** — it closes on every item click and ignores Escape. Pattern: `pulls/[number]/_components/RunReviewDropdown/RunReviewDropdown.tsx` (outside click, Escape returns focus to the trigger). Evidence: `src/vendor/ui/kit/Dropdown.tsx`. (2026-12-24)
+- **For stacked layers without `FocusModal`, let the outer layer listen for Escape on `window` and check `e.defaultPrevented`, and the inner one on `document` with `preventDefault()`** — `window` runs after every `document` listener, so one Escape closes one layer whatever the mount order. Evidence: `src/components/run-trace-drawer/RunTraceDrawer.tsx`, `_components/PromptBlock/PromptBlock.tsx`. (2026-12-24)
 - **Use `lib/hooks/project-context.ts` and the `projectContext` messages for project docs, never `useContextFiles` / `useReindexContext` (`lib/hooks/core.ts:123-136`) or `messages/en/context.json`** — those are starter leftovers for a `.devdigest/specs` page: `GET /repos/:id/context` and `…/context/reindex` have no server route. Evidence: `curl localhost:13001/repos/<id>/context` → 404; `grep -rn "/context'" server/src/modules --include=routes.ts`. (2026-12-13)
 - **Rank open modals by DOM containment, not by mount order** — a nested component's effects run before its parent's, so when both mount in one commit the "last opened" modal is the outer one and Escape closes the wrong one. Evidence: `src/components/focus-modal/FocusModal.tsx` `isTopmost`. (2026-12-13)
 - **Grep `../../` yourself in a new `src/components/<x>/_components/*`** — depcruise `no-climb-out-of-component-folder` covers only `src/app` parents, so a climb out of a shared component's child passes; import through `@/components/<x>/…`. Evidence: `.dependency-cruiser.cjs:69`. (2026-12-13)
@@ -45,6 +46,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-24 — multi-agent review UI (SPEC-05) → popover instead of Dropdown, Escape layering; obsolete drawer-styles entry removed.
 - 2026-12-13 — Project Context page (SPEC-01 US-07) → dead starter context hooks.
 - 2026-12-13 — agent evals UI (SPEC-04 implementation) → Modal padding, Sparkline scale, bracket filters, shared-component climbs, nested modal order.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → LineChart axis and null handling.

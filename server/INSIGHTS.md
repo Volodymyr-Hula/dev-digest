@@ -4,13 +4,15 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Works
 <!-- approaches and solutions that proved effective here -->
-- **Inject a failure in an it-test by `vi.spyOn(app.container.reviewRepo, …)`** — services built in Container getters hold the same repo instance, so spying on it reaches the service without an override slot. Evidence: `test/smart-diff.it.test.ts` FR-003 case; `src/platform/container.ts` `smartDiffService` getter. (2026-11-27)
+- **Inject a failure in an it-test by `vi.spyOn(app.container.reviewRepo, …)`** — services built in Container getters hold the same repo instance, so spying on it reaches the service without an override slot. Exception: `ReviewService` builds its own `ReviewRepository`, so for the reviews module spy on `ReviewRepository.prototype` (`src/modules/reviews/service.ts` constructor; `test/reviews-multi.it.test.ts`). Evidence: `test/smart-diff.it.test.ts` FR-003 case; `src/platform/container.ts` `smartDiffService` getter. (2026-11-27)
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Don't import runtime code into `modules/evals/scorer.ts`, not even a pure helper from `platform/`** — `test/evals-scorer.test.ts` "purity of the scorer" (SPEC-04 AC-074) allows only `import type` from `@devdigest/shared` and `./types.js`. Keep a copy of the rule and tie the two with a parity test, as `test/finding-location.test.ts` does for `matches` ↔ `sharesLine`. (2026-12-24)
+- **Assert run columns written by the executor through a real `POST /pulls/:id/review`, not through rows the test inserted** — `finished_at` and `agent_name` were covered only by inserted rows, so nothing would have failed if the code stopped writing them. Evidence: `test/multi-agent.it.test.ts` vs `test/reviews-multi.it.test.ts`. (2026-12-24)
 - **Finish every `running` row before an it-test builds a second app on the same DB** — `buildApp` runs both boot reapers, so it fails all running agent and eval runs left by earlier tests in the file. Evidence: `src/app.ts:83,90`; `test/evals-runs.it.test.ts` AC-053. (2026-12-13)
 - **Wire a new module's service through a Container getter (`container.onboardingService`), not `new XRepo(container.db)` in `routes.ts`** — depcruise `routes-no-infra` reports the route form as a NEW error; only the conventions/skills instances are baselined. Evidence: `src/platform/container.ts` `onboardingService`; `src/modules/onboarding/routes.ts`. (2026-12-06)
 - **For an AC that demands 400 on bad request content, keep the route schema loose and throw an `AppError(…, 400)` from the service** — every ZodError from a route schema becomes `422 validation_error` in `app.ts`, so `.max(50)` / a refine on the route answers 422. Evidence: `src/app.ts` error handler; `src/modules/project-context/routes.ts` + `service.ts` (AC-040, AC-010). (2026-12-06)
@@ -37,12 +39,14 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Recurring Errors & Fixes
 <!-- exact error text → cause → fix -->
+- **When it-tests report `skipped` or `startPg(): no shared Postgres (pgAdminUrl is empty)` although Docker is up, time `docker info`** — `dockerReachable()` / `dockerAvailable()` allow it 5 s and treat a timeout as "no Docker", so on a loaded Windows machine (12 s measured) whole files skip silently and the run can still look green. Check that `skipped` is 0; put a faster `docker.cmd` first on PATH whose `info` pings `GET /_ping` on `//./pipe/dockerDesktopLinuxEngine`. Evidence: `test/helpers/pg-global-setup.ts`, `test/helpers/pg.ts`; first baseline run `178 skipped`. (2026-12-24)
 - **Use `safeParse` + a plain `Error` for a service-level response-shape guard, not `.parse`** — `app.ts` maps every ZodError to `422 validation_error`, so a broken response would look like a client mistake instead of `500 internal_error`. Evidence: `src/app.ts:157-158`; `src/modules/smart-diff/service.ts`; `test/smart-diff.it.test.ts` FR-003 case. (2026-11-27)
 - **Check `agent_runs.provider` before blaming OpenRouter for a `400 {"type":"error",…,"request_id":"req_…"}`** — that body shape is the Anthropic SDK talking to Anthropic directly, i.e. the agent was on `provider=anthropic`. `tool_choice: type "tool" and "any" are not supported for this model.` comes from `AnthropicProvider.completeStructured` forcing `tool_choice: {type:'tool'}`, which Claude Sonnet 5.5 / Opus 5.5 / Fable 5.1+ reject (they also reject non-default `temperature`, which the adapter sends as 0). Fix: `output_config.format` json_schema instead of a forced tool; SDK `@anthropic-ai/sdk` 0.33.1 predates it. Evidence: `src/adapters/llm/anthropic.ts:107,115`; `select provider, model, error from agent_runs order by ran_at desc`. (2026-11-20)
 - **Give a canned `MockGitHubClient({ pathPulls })` test exactly the PR files the canned data covers** — `listPullsTouchingPaths` returns `DEFAULT_PATH_PULLS` (#101/#102/#103) for any path without canned data, so extra changed files leak those PRs into the history (`expected [43,5], received [101,102,43,5]`). Use `makeReads({ files: [thatPath] })`. Evidence: `src/adapters/mocks.ts:274`; `test/blast-radius-prior-prs.test.ts` first run. (2026-12-01)
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-24 — multi-agent review backend (SPEC-05) → docker info timeout, scorer purity, executor-written columns, ReviewRepository spy exception.
 - 2026-12-13 — agent evals implementation (`modules/evals`) → Drizzle error leak, DB-safe model text, reapers in it-tests.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → pasted-diff parser traps.
 - 2026-12-06 — PR Brief (`modules/brief`, `agent_runs.attempts`, `RATE_LIMIT_MAX`) → run-kind visibility rule; rate-limit-in-test fact moved to `server/CLAUDE.md`.

@@ -11,14 +11,15 @@ sequenceDiagram
   participant E as reviewer-core
   participant DB as Postgres
   participant B as RunBus
-  C->>R: POST /pulls/:id/review {agentId | all}
-  R->>S: resolveTargets, runReview
-  S->>DB: INSERT agent_runs (status=running) per agent
-  S-->>C: 200 { pr_id, runs[], reviews: [] }
+  C->>R: POST /pulls/:id/review {agentId | agentIds | all}
+  R->>S: runReview
+  S->>DB: one transaction: multi_agent_runs (agentIds only) + agent_runs (status=queued)
+  S-->>C: 200 { pr_id, multi_agent_run_id, runs[], reviews: [] }
   S--)X: executeRuns (fire-and-forget)
   C->>B: GET /runs/:id/events (SSE, replay-first)
   X->>X: loadDiff (git, else pr_files)
-  loop each agent, sequentially
+  par at most 4 agents at a time
+    X->>DB: claim: queued → running (no row: skip, no LLM call)
     X->>X: repo-intel context (best effort)
     X->>E: reviewPullRequest(...)
     E->>E: assemble, LLM, reduce, ground, score
@@ -31,32 +32,32 @@ sequenceDiagram
 
 | Route | Handler | Notes |
 |-------|---------|-------|
-| `POST /pulls/:id/review` | `reviews/routes.ts:28` | body `{ agentId?, all? }`; 10/min rate limit (`:29`) |
+| `POST /pulls/:id/review` | `reviews/routes.ts:28` | body `{ agentId?, agentIds?, all? }`; 10/min rate limit |
 | `GET /runs/:id/events` | `:49` | SSE, no rate limit (`:50`) |
-| `GET /pulls/:id/runs/active` | `:95` | `status='running'` rows (`repository/run.repo.ts:10`) |
-| `GET /pulls/:id/runs` | `:101` | all runs, `ran_at` desc (`run.repo.ts:40,50`) |
+| `GET /pulls/:id/runs/active` | `:95` | `queued` and `running` rows (`repository/run.repo.ts` `activeRunsForPull`) |
+| `GET /pulls/:id/runs` | `:101` | all runs, `ran_at` desc, then `id` desc (runs of one request share `ran_at`) |
 | `GET /runs/:id/trace` | `:121` | one `run_traces` document |
 | `GET /pulls/:id/reviews` | `:129` | reviews newest-first with findings |
 | `POST /runs/:id/cancel` | `:114` | see [Cancellation](#cancellation) |
 | `DELETE /runs/:id` | `:107` | run + its review + trace |
 | `DELETE /reviews/:id` | `:135` | review + findings |
-| `POST /findings/:id/accept\|dismiss` | `:143` | triage |
+| `POST /findings/:id/accept\|dismiss\|learn` | `:143` | triage; `learn` stores a memory entry |
 
 ## 1. Run creation (synchronous part)
 
 - **RF-1** `:id` must be a uuid, else 422 (`IdParams`, `modules/_shared/schemas.ts`). The body is parsed manually with `RunRequest.parse(req.body ?? {})` (`routes.ts:32`), so an empty/absent body is valid and a bad body is a `ZodError` mapped to 422.
-- **RF-2** Target resolution (`reviews/service.ts:46`): `all` truthy → `agentsRepo.listEnabled(workspaceId)` (wins over `agentId`); else `agentId` → `getById`, missing → 404 `not_found`; neither → 400 `invalid_run_request` (`service.ts:56`).
+- **RF-2** Target resolution (`reviews/service.ts` `resolveTargets`): `agentIds` present → those agents, once each in first-seen order (it wins over `all` and `agentId`); any id unknown in the workspace → 404 before anything is inserted. The contract requires 1–20 UUIDs, else 422. Otherwise `all` truthy → `agentsRepo.listEnabled(workspaceId)` (wins over `agentId`); else `agentId` → `getById`, missing → 404 `not_found`; none → 400 `invalid_run_request`.
 - **RF-3** The PR must exist **in the caller's workspace** (`pull.repo.ts:9`) else 404 "Pull request not found"; its repo must exist else 404 "Repo not found" (`service.ts:110-114`).
-- **RF-4** One `agent_runs` row per target is inserted **before** the response, sequentially, with `status='running'`, `source='local'`, and the agent's `provider`/`model` (`service.ts:120`, `run.repo.ts:117-137`). `run_id` is `agent_runs.id`.
-- **RF-5** The response is `200 { pr_id, runs: [{ run_id, agent_id, agent_name }], reviews: [] }`. `reviews` is always empty (`service.ts:137`); results are read later via `GET /pulls/:id/reviews`.
+- **RF-4** One `agent_runs` row per target is inserted **before** the response, all in one transaction, with `status='queued'`, `source='local'`, the agent's `provider`/`model` and its name in `agent_name`, which survives the agent's deletion (`run.repo.ts` `createReviewRuns`). A request with `agentIds` also inserts one `multi_agent_runs` row that every run references through `multi_agent_run_id`; `agentId` and `all` create none. `run_id` is `agent_runs.id`.
+- **RF-5** The response is `200 { pr_id, multi_agent_run_id, runs: [{ run_id, agent_id, agent_name }], reviews: [] }`; `multi_agent_run_id` is null for `agentId` and `all`. `reviews` is always empty; results are read later via `GET /pulls/:id/reviews`.
 - **RF-6** Execution is fire-and-forget: `void executor.executeRuns(...).catch(log)` (`service.ts:133`). It does **not** use `JobRunner`: no `jobs` row, no timeout, no retry.
 
 ## 2. Context assembly (`reviews/run-executor.ts`)
 
 - **RF-7** One `RunLogger` fans out over all queued run ids (`run-executor.ts:65`); shared pre-work events land in every run's buffer and therefore in every run's persisted trace.
 - **RF-8** Diff load (`diff-loader.ts:20-37`): `container.git.diff({owner,name}, pull.base, pull.headSha)`; if that throws **or** yields zero files, the diff is rebuilt from `pr_files.patch` rows (rows with null patch are skipped). The result is a parsed `UnifiedDiff`.
-- **RF-9** If the diff load throws, **every** queued run is failed together: `status='failed'`, `error='Failed to load PR diff: …'`, tokens 0, `cost_usd` null, `grounding='0/0 passed'`, a trace built from the bus buffer is saved, and the bus completes (`run-executor.ts:75-105`).
-- **RF-10** Agents run **sequentially** in request order (`run-executor.ts:108`); a failure in one never aborts the next (`:126-134`).
+- **RF-9** If the diff load throws, every run that is still `queued` is failed together (one cancelled meanwhile stays `cancelled`): `status='failed'`, `error='Failed to load PR diff: …'`, tokens 0, `cost_usd` null, `grounding='0/0 passed'`, a trace built from the bus buffer is saved, and the bus completes (`run-executor.ts` `failAll`, `run.repo.ts` `failQueuedRun`).
+- **RF-10** Agents run **in parallel, at most 4 at a time per request** (`REVIEW_CONCURRENCY`, one `PQueue` per `executeRuns` call); the rest stay `queued` and start in request order as slots free up. Two requests have separate limits. A run starts only by claiming its row (`claimQueuedRun`: `queued` → `running`); without a row to claim it was cancelled or deleted, so its log is saved and no LLM call is made. Diff and intent are resolved once per request. A failure in one agent never affects the others (`runQueuedJob` catches everything).
 - **RF-11** The provider comes from `container.llm(agent.provider)` (`:161`). A missing key throws `ConfigError`, which is caught below and persisted as a failed run (not a 5xx on the original request).
 - **RF-12** Repo-intel enrichment runs only when `agent.repoIntel !== false` (`:169`). Three best-effort inputs: callers digest (`getCallerSignatures(repoId, changedFiles, 10)`, `:340`), repo map (omitted when `degraded` or blank, `:374`), rank note (only files with `percentile >= 95`, `:398`). Any enrichment error is logged as an `info` event (the rank note swallows it silently, `:402`) and the input is omitted; enrichment can never fail a run.
 - **RF-13** The task text is `taskLine(pull)` (`reviews/helpers.ts:82`) plus the rank note. It instructs the model to review the whole diff, allow zero findings, and never downgrade a security/correctness finding because of PR text. PR body is passed as `prDescription` only when non-empty (`:206`).
@@ -93,19 +94,19 @@ Written in this order, as independent statements (no transaction wraps them):
 
 - **RF-28** Any throw inside a single agent's run (provider, LLM, grounding, DB) is caught in `runOneAgent` (`:293`): `status` = `'cancelled'` for `RunCancelledError`, else `'failed'`; `error` = `'Cancelled by user'` or the message; tokens 0, `cost_usd` null, `findings_count` 0, `grounding='0/0 passed'`; trace built from the buffer; bus completed; error re-thrown to `executeRuns`, which only logs (`:297-317`).
 - **RF-29** Consequence: tokens and cost spent by a run that fails after the LLM call are **not** recorded (zeroed at `:304-306`).
-- **RF-30** Terminal statuses are exactly `done | failed | cancelled`; `agent_runs.status` is free `text` in the schema (`runs.ts:22`), so this is enforced by TypeScript only (`repository.ts` `completeAgentRun` signature).
+- **RF-30** The statuses are `queued → running → done | failed | cancelled`, the last three terminal; `queued` can also go straight to `failed` or `cancelled`. Reaching a terminal status sets `finished_at`, except in the reaper (RF-32). `agent_runs.status` is free `text` in the schema, so this is enforced by TypeScript only (`repository.ts` `completeAgentRun` signature).
 
 ### Stale-run reaping
 
-- **RF-31** `buildApp` **awaits** `ReviewService.reapStaleRuns()` before registering plugins or listening (`app.ts:82`), so a fresh process has no live runs of its own and every `running` row is orphaned. It updates **all** rows with `status='running'` to `'failed'` and returns the count (`run.repo.ts:105-112`), logged at info when > 0. A reaper error is logged and non-fatal (`app.ts:84-86`).
-- **RF-32** The reaper sets only `status`. It does **not** set `error`, `duration_ms`, or write a trace, and it is not workspace-scoped. A reaped run therefore has `error = null` and `GET /runs/:id/trace` returns 404 for it.
+- **RF-31** `buildApp` **awaits** `ReviewService.reapStaleRuns()` before registering plugins or listening (`app.ts:82`), so a fresh process has no live runs of its own and every `queued` or `running` row is orphaned. It updates **all** of them to `'failed'` and returns the count (`run.repo.ts` `reapStaleRuns`), logged at info when > 0. A reaper error is logged and non-fatal (`app.ts:84-86`).
+- **RF-32** The reaper sets `status` and `error` (`INTERRUPTED_RUN_ERROR`, `reviews/constants.ts`). It does **not** set `finished_at` (the restart time is not when the run ended) or `duration_ms`, does not write a trace, and is not workspace-scoped, so `GET /runs/:id/trace` returns 404 for it.
 - **RF-33** Single-instance assumption: [../CLAUDE.md](../CLAUDE.md) Gotchas (`app.ts:79`).
 
 ### Cancellation
 
-- **RF-34** `POST /runs/:id/cancel` → `ReviewService.cancelRun` (`service.ts:85-90`): publish an info event, `runBus.cancel(runId)`, `cancelRunIfRunning` (`UPDATE … SET status='cancelled' WHERE id=? AND status='running'`, `run.repo.ts:94-101`), then `runBus.complete(runId)`. Response `{ ok: true }` regardless of whether anything was running. Works for orphaned runs because the DB row is updated directly.
+- **RF-34** `POST /runs/:id/cancel` → `ReviewService.cancelRun` (`service.ts:85-90`): publish an info event, `runBus.cancel(runId)`, `cancelRunIfActive` (`UPDATE … SET status='cancelled', error='Cancelled by user', finished_at=now WHERE id=? AND status IN ('queued','running')`), then `runBus.complete(runId)`. Response `{ ok: true }` regardless of whether anything was running. Works for orphaned runs because the DB row is updated directly. A run cancelled while `queued` never starts, because its row can no longer be claimed (RF-10).
 - **RF-35** Intended: a live runner stops at its next checkpoint (RF-16), persists `status='cancelled'`, `error='Cancelled by user'`.
-- **KNOWN GAP (open)** `RunBus.complete` deletes the `cancelled` flag (`platform/sse.ts:79`) and `cancelRun` calls it immediately after one awaited UPDATE (`service.ts:89`). Unless the engine reaches a checkpoint in that window, `isCancelled` is already false and the run continues; `completeAgentRun` is an unconditional update by id (`run.repo.ts:161-175`), so it would then overwrite `cancelled` with `done`. Not covered by tests (`grep cancel test/` hits only `test/helpers/runs.ts`).
+- **KNOWN GAP (open, runs already `running` only)** `RunBus.complete` deletes the `cancelled` flag (`platform/sse.ts:79`) and `cancelRun` calls it immediately after one awaited UPDATE. Unless the engine reaches a checkpoint in that window, `isCancelled` is already false and the run continues; `completeAgentRun` is an unconditional update by id (`run.repo.ts:161-175`), so it would then overwrite `cancelled` with `done`. Not covered by tests; cancelling a queued run is (`test/reviews-multi.it.test.ts`).
 
 ## 7. SSE stream
 
@@ -124,14 +125,22 @@ Written in this order, as independent statements (no transaction wraps them):
 ## 9. Triage and deletion
 
 - **RF-42** `POST /findings/:id/accept|dismiss`: the finding's PR must belong to the caller's workspace, else 404 "Finding not found" (`reviews/findings.ts:18`). Accept sets `accepted_at` and clears `dismissed_at`; dismiss does the inverse, so the two are mutually exclusive (`review.repo.ts:126,139`). Returns `{ finding }`.
-- **RF-43** `FindingActionKind` in the contract also lists `learn` and `reply` (`vendor/shared/contracts/findings.ts:90`) but only `accept`/`dismiss` are routed (`reviews/routes.ts:18`).
+- **RF-43** `POST /findings/:id/learn` (same scoping and 404 as RF-42) stores one `memory` row of kind `learning`, scope `repo`, with the finding's title, rationale and suggestion as content and `source_finding_id` pointing at the finding. The unique index on `source_finding_id` makes it idempotent: a repeated or parallel call returns the existing entry. The text is stored as data and enters no prompt. All finding actions and `GET /pulls/:id/reviews` return `memory_id`. `reply` is in `FindingActionKind` but not routed.
 - **RF-44** `DELETE /runs/:id` deletes the run's `reviews` (workspace-scoped) first, because `reviews.run_id` has no FK, then the `agent_runs` row (trace cascades); returns `{ ok: boolean }` (no 404) (`run.repo.ts:78-91`). `DELETE /reviews/:id` returns 404 when absent; findings cascade (`review.repo.ts:83`).
 - **RF-45** PR-list `severity_counts` tallies the latest review's findings with `dismissed_at IS NULL`, so it tracks triage live; `agent_runs.blockers` does not (`pulls/routes.ts:142`; test `reviews.it.test.ts:272`). *(uncommitted working-tree change at time of writing)*
 
 ## Workspace scoping
 
-Scoped by `workspace_id`: run creation, `GET /pulls/:id/(runs|runs/active|reviews)`, `DELETE /runs/:id`, `DELETE /reviews/:id`, finding actions. **Not** scoped (route calls `getContext` but the lookup is by run id only): `GET /runs/:id/events`, `GET /runs/:id/trace`, `POST /runs/:id/cancel`, and the boot reaper. Harmless with the single seeded workspace; must change before multi-workspace.
+Scoped by `workspace_id`: run creation, `GET /pulls/:id/(runs|runs/active|reviews|multi-agent)`, `GET /multi-agent-runs/:id`, `GET /agents/run-estimates`, `DELETE /runs/:id`, `DELETE /reviews/:id`, finding actions. **Not** scoped (route calls `getContext` but the lookup is by run id only): `GET /runs/:id/events`, `GET /runs/:id/trace`, `POST /runs/:id/cancel`, and the boot reaper. Harmless with the single seeded workspace; must change before multi-workspace.
+
+## Multi-agent reads (`modules/multi-agent`)
+
+Spec: [../../specs/multi-agent-review.md](../../specs/multi-agent-review.md). No LLM or GitHub call.
+
+- **RF-46** `GET /multi-agent-runs/:id` returns the PR, totals, one column per agent run (by agent name, then run id) and every location group. A column has findings, verdict, score and summary only while its run is `done`. `total_duration_ms` is the latest `finished_at` minus the parent's `ran_at` (up to now while a run is active; null when nothing recorded a finish); `total_cost_usd` sums the known costs.
+- **RF-47** Findings share a group when they name the same file and their line ranges overlap, directly or through other findings (`helpers.ts` `groupFindings`, `platform/finding-location.ts`). Each group has one verdict per column: the highest severity, `ignored` (done, nothing here) or `no_result` (not done). It is a conflict when the done agents' verdicts differ.
+- **RF-48** `GET /pulls/:id/multi-agent` returns `{ latest: { id, ran_at } | null }`. `GET /agents/run-estimates` returns, per agent, the mean duration and cost of its latest 10 `done` review runs on its current model; nulls and `sample_size: 0` without any.
 
 ## Tests that pin this
 
-`test/reviews.it.test.ts` (run + grounding `:160`, cost `:215`, severity counts `:272`, finding actions `:329`, SSE `:360`, run-all `:386`), `test/grounding.test.ts`, `test/reviews-helpers.test.ts`, `reviewer-core/test/`.
+`test/reviews-multi.it.test.ts` (parallel runs, queue, cancel, reaper), `test/multi-agent.it.test.ts`, `test/findings-learn.it.test.ts`, `test/multi-agent-helpers.test.ts`, `test/finding-location.test.ts`, `test/reviews.it.test.ts` (run + grounding `:160`, cost `:215`, severity counts `:272`, finding actions `:329`, SSE `:360`, run-all `:386`), `test/grounding.test.ts`, `test/reviews-helpers.test.ts`, `reviewer-core/test/`.
