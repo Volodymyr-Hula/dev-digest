@@ -4,6 +4,11 @@
 
 const HOST = "https://github.com";
 
+/** Whether a URL from the API points at github.com over https; only such URLs are rendered as links. */
+export function isGithubUrl(url: string | null | undefined): url is string {
+  return !!url && url.startsWith(`${HOST}/`);
+}
+
 /** Encode a repo-relative path for a URL while keeping "/" separators. */
 function encPath(file: string): string {
   return file
