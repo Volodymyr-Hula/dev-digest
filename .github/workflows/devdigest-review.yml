@@ -1,0 +1,55 @@
+name: DevDigest review
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened]
+permissions: {}
+jobs:
+  review-security-reviewer:
+    name: DevDigest review (security-reviewer)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the base commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Check the setup
+        id: setup
+        run: |
+          if [ -f .devdigest/agents/security-reviewer.yaml ] && [ -f .devdigest/runner/index.js ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::DevDigest is not on the base branch yet. The review starts after the setup PR is merged."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up Node
+        if: steps.setup.outputs.ready == 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Run the DevDigest review
+        if: steps.setup.outputs.ready == 'true'
+        run: node .devdigest/runner/index.js
+        env:
+          DEVDIGEST_AGENT_SLUG: "security-reviewer"
+          DEVDIGEST_POST_AS: "github_review"
+          DEVDIGEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEVDIGEST_RESULT_PATH: ${{ runner.temp }}/devdigest-result.json
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - name: Upload DevDigest result
+        if: always() && steps.setup.outputs.ready == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: devdigest-result-security-reviewer-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/devdigest-result.json
+          if-no-files-found: ignore
+          retention-days: 30
