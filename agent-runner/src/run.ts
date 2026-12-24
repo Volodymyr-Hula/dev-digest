@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import type { LLMProvider, GitHubReviewPayload, CiResultArtifact } from '@devdigest/shared';
 import { reviewPullRequest, toReviewPayload, gateTriggered, countBlockers } from '@devdigest/reviewer-core';
-import { loadManifest } from './manifest.js';
+import { agentSlugFromPath, findManifestPath, loadAgentManifest } from './manifest.js';
 import { loadSkillBodies } from './skills.js';
 import { resolvePrContext, type CiEnv } from './context.js';
 import { parseUnifiedDiff, stripIgnoredFiles } from './diff.js';
@@ -80,6 +80,14 @@ export interface RunCiFailure {
 
 export type RunCiResult = RunCiSuccess | RunCiFailure;
 
+/** Error texts carry GitHub and provider response bodies: strip our own secrets before logging. */
+export function redactSecrets(text: string, env: CiEnv): string {
+  return [env.OPENROUTER_API_KEY, env.GITHUB_TOKEN].reduce<string>((out, secret) => {
+    const value = secret?.trim();
+    return value ? out.split(value).join('[redacted]') : out;
+  }, text);
+}
+
 export async function runCi(deps: RunCiDeps): Promise<RunCiResult> {
   const readFile = deps.readFile ?? readFileSync;
   const readDir = deps.readDir ?? readdirSync;
@@ -90,7 +98,13 @@ export async function runCi(deps: RunCiDeps): Promise<RunCiResult> {
 
   try {
     // 1. Load + validate the manifest BEFORE it is used for anything (AC-20).
-    const manifest = loadManifest(deps.devdigestDir, { readFile, readDir });
+    const manifestPath = findManifestPath(
+      deps.devdigestDir,
+      { readDir },
+      deps.env.DEVDIGEST_AGENT_SLUG,
+    );
+    const manifest = loadAgentManifest(manifestPath, { readFile });
+    const agentSlug = agentSlugFromPath(manifestPath);
     const skills = loadSkillBodies(deps.devdigestDir, manifest.skills, readFile);
 
     // 2. Resolve CI context (PR number/title/body/repo) from env + event payload.
@@ -141,10 +155,20 @@ export async function runCi(deps: RunCiDeps): Promise<RunCiResult> {
     //    failure never loses the already-computed, already-grounded result.
     const artifact = buildResultArtifact({
       findings: outcome.review.findings,
+      gateTriggered: triggered,
+      blockers,
+      agent: manifest.name,
+      agentSlug,
+      repo: `${ctx.owner}/${ctx.repo}`,
+      prNumber: ctx.prNumber,
+      headSha: ctx.headSha,
+      runId: ctx.runId,
+      runAttempt: ctx.runAttempt,
+      model: manifest.model,
+      tokensIn: outcome.tokensIn,
+      tokensOut: outcome.tokensOut,
       costUsd: outcome.costUsd,
       durationMs,
-      agent: manifest.name,
-      prNumber: ctx.prNumber,
     });
     writeFile(deps.resultPath, `${JSON.stringify(artifact, null, 2)}\n`);
 
@@ -168,6 +192,6 @@ export async function runCi(deps: RunCiDeps): Promise<RunCiResult> {
     // Hard-fail (Q5): non-zero exit, nothing posted, no artifact, no synthetic
     // review skeleton — regardless of which stage above threw.
     const message = err instanceof Error ? err.message : String(err);
-    return { exitCode: 1, artifact: null, posted: null, error: message };
+    return { exitCode: 1, artifact: null, posted: null, error: redactSecrets(message, deps.env) };
   }
 }
