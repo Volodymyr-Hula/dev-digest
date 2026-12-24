@@ -11,17 +11,20 @@ instance.
 ```
 agent-runner/
 ├── src/
-│   ├── index.ts        # CLI entry: load manifest → assemble prompt → review → post → exit code
+│   ├── index.ts        # bundle entry only: runs main(), sets the exit code (fails closed)
+│   ├── main.ts         # the CLI: reads env, wires fs and OpenRouter into runCi(), returns the exit code
 │   └── ...              # helpers (manifest loading, GitHub posting, artifact writing)
+├── scripts/smoke-bundle.mjs  # runs the built bundle the way the exported workflow does
 ├── dist/index.js        # ncc-bundled output — the file actually shipped to target repos
-├── package.json          # scripts: typecheck, build (ncc), test
+├── package.json          # scripts: typecheck, build (ncc), smoke, test
 ├── tsconfig.json         # mirrors server/tsconfig.json's path aliases
 └── vitest.config.ts      # hermetic tests, LLM stubbed
 ```
 
 ## What This Package Does
 
-1. Reads the checked-in `.devdigest/agents/<slug>.yaml` manifest and `.devdigest/skills/*.md` from
+1. Reads the checked-in `.devdigest/agents/<slug>.yaml` manifest (`<slug>` comes from
+   `DEVDIGEST_AGENT_SLUG`; without it there must be exactly one manifest) and `.devdigest/skills/*.md` from
    the target repo's working tree (validated against `AgentManifest` before use).
 2. Assembles the PR diff + PR body/title from CI context and runs them through the same
    `reviewer-core` pipeline a local studio run uses (`assemblePrompt` / `wrapUntrusted` /
@@ -42,7 +45,7 @@ Every other package in this repo funnels secrets through the injected `SecretsPr
 `Container`, no `SecretsProvider`, no DI graph to receive an injected secret from — the only
 channel CI has for handing this process a credential is an environment variable set by the
 workflow (`env:` / `secrets.*` in the generated GHA YAML). Reading `OPENROUTER_API_KEY` and
-`GITHUB_TOKEN` directly from `process.env` in `src/index.ts` (or its helpers) is therefore the
+`GITHUB_TOKEN` directly from `process.env` in `src/main.ts` (or its helpers) is therefore the
 **correct and only available mechanism**, not a violation of the server's secrets discipline.
 
 Do not "fix" this by trying to inject a `SecretsProvider` here — there is nothing on the other end
@@ -75,8 +78,9 @@ here.
 
 ## Do Not Touch Without Reading
 
-- `src/index.ts` — CLI entry point; changes affect every future CI run across every target repo
-  that has already installed this bundle.
+- `src/index.ts` and `src/main.ts` — entry and CLI; changes affect every future CI run of every
+  target repo that takes a new export. `index.ts` calls `main()` unconditionally (no "is this the
+  executed file" guard) and tests import `main.ts`. After a change run `pnpm build && pnpm smoke`.
 - `tsconfig.json` — path aliases must keep resolving `reviewer-core` and `@devdigest/shared` to
   raw source, not a built artifact.
 
@@ -85,7 +89,7 @@ here.
 - **Modifying the review pipeline this package calls into** → `reviewer-core/docs/pipeline.md`
 - **Changing what gets embedded in the exported PR / workflow generation** →
   `server/src/modules/ci/` (owned by the server `ci` module, not this package)
-- **Hit unexpected behavior (ncc bundling, path-alias resolution)** → `agent-runner/insights/gotchas.md`
+- **Hit unexpected behavior (ncc bundling, path-alias resolution)** → `agent-runner/insights/INSIGHTS.md`
 
 ## Session Context
 

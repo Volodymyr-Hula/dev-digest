@@ -11,6 +11,9 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Bump `WORKFLOW_VERSION` (`src/modules/ci/constants.ts`) with every change to the generated workflow text** — nothing else marks existing installations "Outdated": the hash comparison covers only the agent's own files and the runner. Evidence: `src/modules/ci/service.ts` `listInstallations`. (2026-12-24)
+- **Keep the `branches: [<default branch>]` filter in the exported workflow** — the job ends green when the base has no DevDigest files, and retargeting a PR fires only `edited`, so without the filter a PR could earn the required check on another base and carry it to the default branch (GitHub behaviour inferred by the security review, not run live). Evidence: `src/modules/ci/workflow.ts` `buildWorkflow`; `test/ci-workflow.test.ts` G-03 case. (2026-12-24)
+- **Never filter a CI job by event inside the shared workflow** — a job skipped by `if` reports success, also for a required check, so a per-agent event filter could unblock a PR the same check had failed; events are therefore the union over all agents. Evidence: `src/modules/ci/workflow.ts` `buildWorkflow`; docs.github.com "Using conditions to control job execution". (2026-12-24)
 - **Finish every `running` row before an it-test builds a second app on the same DB** — `buildApp` runs both boot reapers, so it fails all running agent and eval runs left by earlier tests in the file. Evidence: `src/app.ts:83,90`; `test/evals-runs.it.test.ts` AC-053. (2026-12-13)
 - **Wire a new module's service through a Container getter (`container.onboardingService`), not `new XRepo(container.db)` in `routes.ts`** — depcruise `routes-no-infra` reports the route form as a NEW error; only the conventions/skills instances are baselined. Evidence: `src/platform/container.ts` `onboardingService`; `src/modules/onboarding/routes.ts`. (2026-12-06)
 - **For an AC that demands 400 on bad request content, keep the route schema loose and throw an `AppError(…, 400)` from the service** — every ZodError from a route schema becomes `422 validation_error` in `app.ts`, so `.max(50)` / a refine on the route answers 422. Evidence: `src/app.ts` error handler; `src/modules/project-context/routes.ts` + `service.ts` (AC-040, AC-010). (2026-12-06)
@@ -28,6 +31,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
+- **Test `OctokitGitHubClient` by stubbing global `fetch` and switching off Octokit's own plugins (`vi.mock('octokit')` + `Octokit.defaults`)** — the `octokit` package retries 5xx up to 3 times by itself, on top of `withRetry`, so a 5xx case backs off for seconds; it also means a write "outside withRetry" can still be re-sent (`request: { retries: 0 }` stops that). Evidence: `test/github-adapter-ci.test.ts`; `@octokit/plugin-retry` `retries: 3`. (2026-12-24)
+- **Capture Fastify logs in an it-test by spying on `process.stdout.write` before `buildApp` with `LOG_LEVEL=info`** — the test default is `silent`. Evidence: `test/ci-export.it.test.ts` NFR-01 case. (2026-12-24)
 - **Clean model text with `dbText` (`src/modules/evals/db-text.ts`) before writing it to `text`/`jsonb`** — Postgres rejects NUL, and `jsonb` also rejects half a surrogate pair, which `slice(0, n)` on an emoji can create. Clean after cutting, not before. Evidence: `src/modules/evals/run-executor.ts` `errorText`. (2026-12-13)
 - **Never log, store or return a Drizzle query error's `message` — pass it through `safeDbError` (`src/platform/db-error.ts`) first** — `DrizzleQueryError.message` holds the SQL plus every bound parameter, so one failed write puts a whole diff or prompt in the log; the driver's reason is in `.cause`. Evidence: `node_modules/drizzle-orm/errors.js:12-13`; `test/db-error.test.ts`. (2026-12-13)
 - **Edit `src/platform/model-router.ts` only via a byte-preserving shell edit (python/sed), not Edit/Write** — the file contains a NUL byte (`file` reports `data`), which makes Edit/Write refuse it. Evidence: `tr -cd '\000' < src/platform/model-router.ts | wc -c` → 1. (2026-11-27)
@@ -43,6 +48,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-24 — Export to CI (`modules/ci`, GitHub Actions reads in the adapter) → workflow version, no per-job event filter, Octokit test setup, log capture.
 - 2026-12-13 — agent evals implementation (`modules/evals`) → Drizzle error leak, DB-safe model text, reapers in it-tests.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → pasted-diff parser traps.
 - 2026-12-06 — PR Brief (`modules/brief`, `agent_runs.attempts`, `RATE_LIMIT_MAX`) → run-kind visibility rule; rate-limit-in-test fact moved to `server/CLAUDE.md`.

@@ -31,6 +31,8 @@ The runner does not restrict `cmd[0]`; any agent-browser subcommand is accepted.
 | `open <url>` | navigate | command exits non-zero |
 | `wait --url <substr>` | assert current URL | not matched within timeout |
 | `wait --text <text>` | assert rendered text present | not matched within timeout |
+| `wait --fn <js expression>` | assert that something is gone (`flows/15-ci.flow.json`) | not true within timeout |
+| `press <key>` | keyboard input | command exits non-zero |
 | `wait --load networkidle` | let fetches settle before the next step | not reached within timeout |
 | `find text <text> click` | click by visible text | no match |
 | `find role button click --name <name>` | click by role + accessible name | no match |

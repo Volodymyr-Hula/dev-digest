@@ -11,7 +11,7 @@ executed by the target repo's workflow as `node .devdigest/runner/index.js`.
 ## What it does
 
 1. **Loads + validates** the checked-in manifest `.devdigest/agents/<slug>.yaml`
-   and skill bodies `.devdigest/skills/*.md` from the target repo's working tree
+   (the slug comes from `DEVDIGEST_AGENT_SLUG`; a repository may hold several) and skill bodies `.devdigest/skills/*.md` from the target repo's working tree
    (validated against `AgentManifest` before use).
 2. **Resolves the PR context** (owner / repo / number / title / body / fork flag)
    from CI env vars + the `pull_request` event payload.
@@ -31,8 +31,9 @@ executed by the target repo's workflow as `node .devdigest/runner/index.js`.
 
 All orchestration lives in `src/run.ts` (`runCi`), which takes every side effect
 (fs, `fetch`, LLM provider, clock, diff retrieval) as an injectable dependency so
-it can be unit-tested hermetically. `src/index.ts` only wires those to the real
-world and maps the result onto `process.exitCode`.
+it can be unit-tested hermetically. `src/main.ts` checks the model key and wires
+those to the real world; `src/index.ts` is the bundle entry: it runs `main()`
+unconditionally and maps the result onto `process.exitCode`.
 
 ## Requirements — sibling source packages
 
@@ -40,7 +41,9 @@ This package is **not fully self-contained on its own**. It consumes
 `reviewer-core` and the shared Zod contracts **as raw TypeScript source** via
 `tsconfig.json` path aliases (exactly like the server does — this is intended,
 not a workaround; `reviewer-core` emits no JS). To typecheck, test, or build the
-runner, these folders **must exist as siblings** in the expected layout:
+runner, these folders **must exist as siblings** in the expected layout, with
+their own dependencies installed (`npm ci` in `reviewer-core/`, `pnpm install` in
+`server/`):
 
 ```
 <repo-root>/
@@ -74,11 +77,12 @@ sibling requirement is a **build/dev-time** requirement only.
 pnpm install        # install deps (yaml, zod + dev tooling)
 pnpm typecheck      # tsc --noEmit -p tsconfig.json
 pnpm test           # vitest run (hermetic; LLM stubbed, no network)
-pnpm build          # ncc build src/index.ts -o dist  →  dist/index.js
+pnpm build          # ncc build src/index.ts -o dist  →  dist/index.js + dist/package.json
+pnpm smoke          # runs the built bundle like the exported workflow does
 ```
 
-`dist/` and `node_modules/` are git-ignored — `dist/index.js` is a generated
-artifact, regenerate it with `pnpm build`.
+`dist/` and `node_modules/` are git-ignored — `dist/` is generated, regenerate it with
+`pnpm build`. The studio's export reads it from this checkout.
 
 ## Runtime environment (set by the target repo's workflow)
 
@@ -91,6 +95,9 @@ there is no `SecretsProvider` / DI graph to inject from (see `CLAUDE.md`).
 | `OPENROUTER_API_KEY` | yes | LLM credential → `OpenRouterProvider` |
 | `GITHUB_TOKEN` | when `post_as` ≠ `none` | fetch the diff + post the review/comment |
 | `GITHUB_REPOSITORY` | yes | `owner/name` of the target repo |
+| `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` | yes, auto (GHA) | run identity in the result |
+| `DEVDIGEST_HEAD_SHA` | yes | PR head commit; the studio checks it against GitHub |
+| `DEVDIGEST_AGENT_SLUG` | no | which `agents/<slug>.yaml` to use (default: the only one there) |
 | `PR_NUMBER` | yes¹ | PR to review |
 | `GITHUB_EVENT_PATH` | auto (GHA) | `pull_request` event payload (title/body/fork) |
 | `DEVDIGEST_DIR` | no | override the `.devdigest` dir (default: `cwd/.devdigest`) |
@@ -108,7 +115,8 @@ posted comment.
 - `1` — gate triggered `REQUEST_CHANGES`, **or** a hard failure anywhere in the
   pipeline (invalid manifest, missing skill file, unresolvable CI context,
   diff-fetch error, or an LLM/model-call error). On hard failure the runner posts
-  nothing and writes no artifact — a failure upstream of "we have a grounded
+  nothing and writes no artifact (when only the posting fails, the result is already
+  written, and the studio stores the run as failed unless the gate blocked it) — a failure upstream of "we have a grounded
   review" produces **nothing**, never a synthetic review.
 
 ## Invariants (do not break)

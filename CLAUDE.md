@@ -18,6 +18,7 @@ Each module has its own `CLAUDE.md`, plus `docs/`, `specs/` and `INSIGHTS.md`. R
 | `reviewer-core/` | `@devdigest/reviewer-core` — review engine |
 | `e2e/` | `@devdigest/e2e` — deterministic browser e2e |
 | `mcp/` | `@devdigest/mcp` — local stdio MCP server, a thin client of the API |
+| `agent-runner/` | `@devdigest/agent-runner` — bundled CI review runner that Export to CI commits into target repositories (no `docs/` or `specs/`; insights in `agent-runner/insights/INSIGHTS.md`) |
 | `scripts/` | `dev.sh` (whole dev stack), `e2e.sh` (isolated e2e stack) |
 | `docs/agent-prompts/` | canonical reviewer-agent system prompts |
 | `.claude/skills/` | project skills (Fastify, Drizzle, Next, React, zod, …) |
@@ -30,7 +31,7 @@ Node ≥ 22 · TypeScript 5.9 (`strict`, ESM, `moduleResolution: Bundler`) · zo
 
 ## Commands
 
-Five independent packages, no workspace: install, run and test inside each package directory. Package manager follows the lockfile: **pnpm 10** in `server/` and `client/`, **npm** in `reviewer-core/`, `e2e/` and `mcp/`.
+Six independent packages, no workspace: install, run and test inside each package directory. Package manager follows the lockfile: **pnpm 10** in `server/`, `client/` and `agent-runner/`, **npm** in `reviewer-core/`, `e2e/` and `mcp/`.
 
 | Where | Run | Test | Typecheck |
 |-------|-----|------|-----------|
@@ -40,6 +41,7 @@ Five independent packages, no workspace: install, run and test inside each packa
 | `reviewer-core/` | — (library) | `npm test` | `npm run typecheck` |
 | `e2e/` | — | via `./scripts/e2e.sh` | `npm run typecheck` |
 | `mcp/` | `npm start` · `npm run inspect` | `npm test` | `npm run typecheck` |
+| `agent-runner/` | `pnpm build` · `pnpm smoke` (checks the built bundle) | `pnpm test` | `pnpm typecheck` |
 
 No linter or formatter is configured; `typecheck` is the static gate before a commit.
 
@@ -62,7 +64,7 @@ No linter or formatter is configured; `typecheck` is the static gate before a co
 Change these only through their tool, never by hand:
 
 - **Migrations** (`server/src/db/migrations/*.sql`, `meta/`) — committed migrations are immutable history. A schema change goes in `server/src/db/schema/*.ts`, then `pnpm db:generate` adds a new migration.
-- **Lockfiles** (`server/pnpm-lock.yaml`, `client/pnpm-lock.yaml`, `reviewer-core/package-lock.json`, `e2e/package-lock.json`) — they change only as a side effect of `pnpm add/remove` (pnpm 10) or `npm install <pkg>` in that package, committed together with its `package.json`.
+- **Lockfiles** (`server/pnpm-lock.yaml`, `client/pnpm-lock.yaml`, `agent-runner/pnpm-lock.yaml`, `reviewer-core/package-lock.json`, `e2e/package-lock.json`) — they change only as a side effect of `pnpm add/remove` (pnpm 10) or `npm install <pkg>` in that package, committed together with its `package.json`.
 
 ## Conventions
 
@@ -78,6 +80,7 @@ Change these only through their tool, never by hand:
 
 ## Pointers
 
+- Read when working on Export to CI setup, limits or troubleshooting: [docs/export-to-ci.md](docs/export-to-ci.md)
 - Read when adding or running tests, or touching CI: [TESTING.md](TESTING.md)
 - Read when editing a reviewer agent's system prompt or the `Review` output contract: [docs/agent-prompts/README.md](docs/agent-prompts/README.md)
 - Read when choosing which project skill applies: [.claude/skills/README.md](.claude/skills/README.md)

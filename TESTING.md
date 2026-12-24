@@ -31,6 +31,7 @@ If a test wouldn't catch a class of regression we care about, we don't write it.
 | server-integration | `server/` | integration (real Postgres) | vitest | `server-integration.yml` | **yes** |
 | reviewer-core | `reviewer-core/` | unit (engine) | vitest | `reviewer-core.yml` | no |
 | mcp | `mcp/` | unit + in-memory MCP client (fake API) | vitest | `mcp.yml` | no |
+| agent-runner | `agent-runner/` | unit + the built bundle run for real (`pnpm smoke`) | vitest + node script | `agent-runner.yml` | no |
 | e2e web | `e2e/` | browser e2e (deterministic) | agent-browser + `run.ts` | `e2e-web.yml` | yes (stack) |
 
 ## What each suite covers
@@ -38,12 +39,14 @@ If a test wouldn't catch a class of regression we care about, we don't write it.
 **client** — components render and react to interaction (React Testing Library
 + jsdom). `fetch` is mocked; no API, DB, or browser. Covers the PR-review
 surface (list, diff, findings, run controls), the agent editor and agent evals
-(case editor, run dialog, dashboards, comparison).
+(case editor, run dialog, dashboards, comparison), the export wizard, the CI tab
+and CI Runs.
 
 **server-unit** — the DB-free majority: adapters, prompt assembly, grounding,
 repo-intel ranking & indexing, pricing, route smoke, and the eval engine
 (`evals-*.test.ts`: diff parsing, fingerprint, scoring, comparison, executor with
-a fake model, contract copies in sync). The `typecheck` job also
+a fake model, contract copies in sync), and Export to CI (`ci-*.test.ts`,
+`github-adapter-ci.test.ts`: generated workflow, bundle, result verification). The `typecheck` job also
 runs on Windows, which doubles as the `@ast-grep/napi` prebuilt gate (install
 fails there if the win32 prebuilt is missing).
 
@@ -51,8 +54,10 @@ fails there if the win32 prebuilt is missing).
 (pgvector) via testcontainers, builds the Fastify app, migrates + seeds, and
 drives routes end-to-end: reviews + run lifecycle (incl. grounding), agents CRUD,
 repo-intel symbol clamping, pulls comments, settings models, agent evals
-(`evals-{cases,runs,dashboard}`: limits, start/cancel/restart, versions). They self-skip when
-Docker is unavailable.
+(`evals-{cases,runs,dashboard}`: limits, start/cancel/restart, versions), Export to CI
+(`ci-{export,sync,source-filter}`, GitHub mocked). They self-skip when Docker is
+unavailable — also when `docker info` takes over 5 s — so read the skipped count: a
+skipped run exits 0.
 
 **reviewer-core** — the pure engine: `toReviewPayload` selection, prompt
 construction, and a `reviewPullRequest` with a stubbed model → grounded findings.
@@ -61,6 +66,10 @@ No DB / GitHub / FS.
 **mcp** — the stdio MCP server's tools over an in-memory MCP client with a fake
 `fetch` (no API, no LLM): tool list and annotations, PR/agent resolution, run
 polling, error hints, and the list_agents → run_agent_on_pr → get_findings scenario.
+
+**agent-runner** — the CI runner with a stubbed model and `fetch`: manifest choice, run
+identity, gate, publishing, secrets kept out of output. `pnpm build && pnpm smoke` then
+runs the bundle as the exported workflow does, under three kinds of root `package.json`.
 
 **e2e web** — deterministic agent-browser flows over the main journeys against a
 real seeded stack, no model key. Flow map: [`e2e/specs/coverage.md`](e2e/specs/coverage.md).
@@ -71,6 +80,7 @@ real seeded stack, no model key. Flow map: [`e2e/specs/coverage.md`](e2e/specs/c
 # per package
 cd client        && pnpm test           # + pnpm typecheck
 cd reviewer-core && npm test
+cd agent-runner  && pnpm test && pnpm build && pnpm smoke
 
 # server — the unit/integration split (see note below)
 cd server && pnpm exec vitest run --exclude '**/*.it.test.ts'   # unit, no Docker
