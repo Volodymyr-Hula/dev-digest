@@ -25,6 +25,8 @@ import {
   PrDetail,
   IntentClassification,
   FEATURE_MODELS,
+  RunRequest,
+  MultiAgentRun,
 } from '@devdigest/shared';
 import { toJsonSchema } from '../src/platform/structured.js';
 import * as t from '../src/db/schema.js';
@@ -609,5 +611,103 @@ describe('PR Brief contracts (SPEC-03 C-01..C-06)', () => {
       defaultProvider: 'openai',
       defaultModel: 'gpt-4.1',
     });
+  });
+});
+
+describe('RunRequest.agentIds limits (multi-agent-review AC-029, MC-01)', () => {
+  const ids = (count: number) =>
+    Array.from({ length: count }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const ok = (body: unknown) => RunRequest.safeParse(body).success;
+
+  it('accepts 1 to 20 agent ids and rejects an empty or a longer set', () => {
+    // Expected: the smallest and the largest allowed set both pass, ids kept as sent.
+    expect(RunRequest.parse({ agentIds: ids(1) }).agentIds).toEqual(ids(1));
+    expect(RunRequest.parse({ agentIds: ids(20) }).agentIds).toEqual(ids(20));
+    // Expected: an empty set and 21 ids are validation errors.
+    expect(ok({ agentIds: [] })).toBe(false);
+    expect(ok({ agentIds: ids(21) })).toBe(false);
+    // Expected: an id that is not a UUID cannot name an agent and is rejected.
+    expect(ok({ agentIds: ['not-a-uuid'] })).toBe(false);
+  });
+
+  it('keeps the single-agent and all-enabled forms valid without agentIds (AC-030)', () => {
+    // Expected: the new field is optional.
+    expect(ok({ agentId: 'a1' })).toBe(true);
+    expect(ok({ all: true })).toBe(true);
+  });
+});
+
+describe('MultiAgentRun (multi-agent-review MC-03, MC-04)', () => {
+  const column = {
+    run_id: 'r1',
+    agent_id: null,
+    agent_name: 'Deleted Agent',
+    provider: null,
+    model: null,
+    status: 'cancelled',
+    error: null,
+    verdict: null,
+    score: null,
+    summary: null,
+    duration_ms: null,
+    cost_usd: null,
+    findings: [],
+  };
+  const take = (verdict: string) => ({
+    run_id: 'r1',
+    agent_id: null,
+    persona: 'Deleted Agent',
+    verdict,
+    finding_ids: [],
+  });
+  const run = (over: { column?: object; takes?: object[] } = {}) => ({
+    id: 'm1',
+    pr_id: 'p1',
+    pr_number: 482,
+    pr_title: 'Add a limiter',
+    head_sha: 'a1b2c3d4',
+    ran_at: '2026-12-01T09:00:00.000Z',
+    agent_count: 1,
+    total_duration_ms: null,
+    total_cost_usd: null,
+    columns: [{ ...column, ...over.column }],
+    conflicts: [
+      {
+        file: 'a.ts',
+        start_line: 1,
+        end_line: 5,
+        title: 'T',
+        is_conflict: true,
+        takes: over.takes ?? [take('CRITICAL')],
+      },
+    ],
+  });
+  const ok = (v: unknown) => MultiAgentRun.safeParse(v).success;
+
+  it('accepts a run whose agent was deleted, with unknown duration and cost', () => {
+    const parsed = MultiAgentRun.parse(run());
+
+    // Expected: the column outlives its agent, named from the stored run (EC-05).
+    expect(parsed.columns[0]).toMatchObject({ agent_id: null, agent_name: 'Deleted Agent' });
+    // Expected: unknown totals are null, not zero (AC-046, EC-09).
+    expect(parsed).toMatchObject({ total_duration_ms: null, total_cost_usd: null });
+  });
+
+  it('accepts every column status of AC-040 and rejects any other', () => {
+    // Expected: the five statuses, including queued and cancelled.
+    for (const status of ['queued', 'running', 'done', 'failed', 'cancelled']) {
+      expect(ok(run({ column: { status } }))).toBe(true);
+    }
+    // Expected: a status outside the list is not part of the contract.
+    expect(ok(run({ column: { status: 'pending' } }))).toBe(false);
+  });
+
+  it('accepts the verdicts "ignored" and "no_result" beside the severities', () => {
+    // Expected: a severity, "did not flag" and "no result" are the whole verdict set (AC-065, AC-066).
+    for (const verdict of ['CRITICAL', 'WARNING', 'SUGGESTION', 'ignored', 'no_result']) {
+      expect(ok(run({ takes: [take(verdict)] }))).toBe(true);
+    }
+    // Expected: any other verdict is rejected.
+    expect(ok(run({ takes: [take('flagged')] }))).toBe(false);
   });
 });

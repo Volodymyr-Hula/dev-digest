@@ -69,3 +69,25 @@ describe("sidebar entry for Project Context", () => {
     expect(activeKeyFor(href)).toBe(item.key);
   });
 });
+
+describe("sidebar entry for Multi-Agent Review (AC-012)", () => {
+  const groupsWithItem = () =>
+    NAV.filter((g) => g.items.some((i) => i.label === "Multi-Agent Review")).map((g) => g.section);
+
+  it("is listed once, in the GLOBAL group, and leads to the Configure run screen of the active repo", () => {
+    expect(groupsWithItem()).toEqual(["GLOBAL"]);
+    const item = NAV.find((g) => g.section === "GLOBAL")!.items.find((i) => i.label === "Multi-Agent Review")!;
+
+    expect(resolveHref(item.href, "r1")).toBe("/repos/r1/multi-agent");
+    expect(resolveHref(item.href, "r2")).toBe("/repos/r2/multi-agent");
+    expect(activeKeyFor("/repos/r1/multi-agent")).toBe(item.key);
+  });
+
+  it("stays active on a run's results page and is not marked on other pages of the repo", () => {
+    const item = NAV.find((g) => g.section === "GLOBAL")!.items.find((i) => i.label === "Multi-Agent Review")!;
+
+    expect(activeKeyFor("/repos/r1/multi-agent/run-1")).toBe(item.key);
+    expect(activeKeyFor("/repos/r1/pulls/12")).not.toBe(item.key);
+    expect(activeKeyFor("/agents")).not.toBe(item.key);
+  });
+});

@@ -12,12 +12,13 @@ import onboarding from "../../messages/en/onboarding.json";
 import prIntent from "../../messages/en/prIntent.json";
 import prReview from "../../messages/en/prReview.json";
 import projectContext from "../../messages/en/projectContext.json";
+import runs from "../../messages/en/runs.json";
 import settings from "../../messages/en/settings.json";
 import shell from "../../messages/en/shell.json";
 import skills from "../../messages/en/skills.json";
 import validation from "../../messages/en/validation.json";
 
-export const testMessages = { agents, blast, brief, common, conventions, eval: evalMessages, onboarding, prIntent, prReview, projectContext, settings, shell, skills, validation };
+export const testMessages = { agents, blast, brief, common, conventions, eval: evalMessages, onboarding, prIntent, prReview, projectContext, runs, settings, shell, skills, validation };
 
 export function IntlWrapper({ children }: { children: React.ReactNode }) {
   return (
