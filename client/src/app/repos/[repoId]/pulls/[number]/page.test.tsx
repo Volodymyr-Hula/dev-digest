@@ -244,6 +244,24 @@ describe("PR detail page — a finished run updates the Files changed tab (FR-03
     // The smart diff itself was invalidated, not served from the 30s cache.
     await waitFor(() => expect(count(api.calls, `GET /pulls/${PR_ID}/smart-diff`)).toBeGreaterThanOrEqual(2));
   });
+
+  it("a run that finishes while Files changed is open (no stream) shows its findings without a reload", async () => {
+    const api = installApi();
+    renderPage();
+    expect(await screen.findByTestId("smart-diff-groups")).toBeInTheDocument();
+    expect(screen.queryByTestId("group-finding-count")).not.toBeInTheDocument();
+    const runReadsBefore = count(api.calls, `GET /pulls/${PR_ID}/runs`);
+
+    // The run finishes server-side; only the 4 s poll of the active runs can notice it.
+    api.reviews = [REVIEW];
+    api.active = [];
+
+    // The new finding is counted on the tab, and all three caches were read again.
+    expect(await screen.findByTestId("group-finding-count", {}, { timeout: 6000 })).toHaveTextContent("● 1");
+    expect(FakeEventSource.instances).toHaveLength(0);
+    await waitFor(() => expect(count(api.calls, `GET /pulls/${PR_ID}/smart-diff`)).toBeGreaterThanOrEqual(2));
+    expect(count(api.calls, `GET /pulls/${PR_ID}/runs`)).toBeGreaterThan(runReadsBefore);
+  }, 10_000);
 });
 
 /**

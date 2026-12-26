@@ -110,3 +110,36 @@ describe("RunHistory — run cost", () => {
     expect(screen.queryByTestId("timeline-run-cost")).not.toBeInTheDocument();
   });
 });
+
+describe("RunHistory — queued run of a multi-agent review (AC-040, NFR-03)", () => {
+  function renderDeletable(runs: RunSummary[]) {
+    return render(
+      <NextIntlClientProvider locale="en" messages={{ prReview: messages }}>
+        <RunHistory runs={runs} onOpenTrace={() => {}} onDelete={() => {}} />
+      </NextIntlClientProvider>,
+    );
+  }
+  const QUEUED = { status: "queued", findings_count: null, blockers: null, score: null, duration_ms: null };
+
+  it("reads 'queued', never 'approved', and shows no result of a finished run", () => {
+    renderDeletable([run(QUEUED)]);
+
+    expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(screen.queryByText("approved")).not.toBeInTheDocument();
+    expect(screen.queryByText(/finding\(s\)/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("timeline-run-cost")).not.toBeInTheDocument();
+  });
+
+  it("has no delete button while queued, but still opens its trace", () => {
+    renderDeletable([run(QUEUED)]);
+
+    expect(screen.queryByRole("button", { name: messages.timeline.deleteRun })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: messages.timeline.openTrace })).toBeInTheDocument();
+  });
+
+  it("offers delete for a finished run next to a queued one", () => {
+    renderDeletable([run(QUEUED), run({ run_id: "run-2", status: "done" })]);
+
+    expect(screen.getAllByRole("button", { name: messages.timeline.deleteRun })).toHaveLength(1);
+  });
+});

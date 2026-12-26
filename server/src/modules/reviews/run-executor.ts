@@ -1,12 +1,14 @@
+import PQueue from 'p-queue';
 import type { Container } from '../../platform/container.js';
 import type { Provider, Review, RunTrace, UnifiedDiff } from '@devdigest/shared';
 import { reviewPullRequest, countBlockers } from '@devdigest/reviewer-core';
 import { RunLogger } from '../../platform/run-logger.js';
+import { safeDbError } from '../../platform/db-error.js';
 import type { AgentRow, RepoRow } from '../../db/rows.js';
 import type { ReviewRepository, FindingRow, PullRow, ReviewRow } from './repository.js';
-import { REVIEW_STRATEGY } from './constants.js';
+import { REVIEW_CONCURRENCY, REVIEW_STRATEGY } from './constants.js';
 import { renderSkillsForPrompt, taskLine } from './helpers.js';
-import { loadDiff } from './diff-loader.js';
+import { loadDiff, type LoadedDiff } from './diff-loader.js';
 
 /** Thrown by a run when the user cancels it mid-flight (between map files). */
 export class RunCancelledError extends Error {
@@ -24,6 +26,9 @@ export type Logger = {
   debug: (obj: unknown, msg?: string) => void;
 };
 
+/** A failed query's message holds the SQL and its parameters; keep the driver's reason only. */
+const errorText = (err: unknown): string => safeDbError(err)?.message ?? (err as Error).message;
+
 // A reduced "Review per file" — same schema as Review (the model returns a small
 // Review per file; we merge findings + take the worst verdict / mean score).
 export type RunOutcome = {
@@ -35,8 +40,8 @@ export type RunOutcome = {
 
 /**
  * Owns the background execution of queued agent runs (extracted from
- * ReviewService; behaviour unchanged). Loads the diff + intent once, then
- * map-reduces each agent, streaming events over the runBus and persisting each
+ * ReviewService). Loads the diff + intent once, then
+ * map-reduces each agent (at most REVIEW_CONCURRENCY at a time), streaming events over the runBus and persisting each
  * review. Per-agent failures are isolated.
  */
 export class ReviewRunExecutor {
@@ -48,7 +53,8 @@ export class ReviewRunExecutor {
 
   /**
    * Background execution of the queued agent runs (NOT awaited by the route).
-   * Loads the diff + intent once, then map-reduces each agent, streaming events
+   * Loads the diff + intent once, then map-reduces the agents (at most
+   * REVIEW_CONCURRENCY at a time), streaming events
    * over the runBus and persisting each review. Per-agent failures are isolated.
    */
   async executeRuns(
@@ -68,98 +74,145 @@ export class ReviewRunExecutor {
       { prId: pull.id },
     );
 
-    // Pre-work failure (e.g. diff load) fails EVERY queued run. The error was
-    // already emitted via runLog (fanned out → in each run's buffer); here we
-    // mark the rows failed and persist the buffered log so it survives a reload.
+    // Pre-work failure (e.g. diff load) fails EVERY run that is still queued (one
+    // cancelled meanwhile stays cancelled). The error was already emitted via
+    // runLog (fanned out → in each run's buffer); here we mark the rows failed and
+    // persist the buffered log so it survives a reload.
     const failAll = async (msg: string) => {
-      for (const { runId, agent } of jobs) {
-        await this.repo
-          .completeAgentRun(runId, {
-            status: 'failed',
-            durationMs: 0,
-            tokensIn: 0,
-            tokensOut: 0,
-            costUsd: null,
-            findingsCount: 0,
-            grounding: '0/0 passed',
-            error: msg,
-          })
-          .catch(() => undefined);
-        await this.repo
-          .saveRunTrace(runId, this.traceFromBuffer(runId, pull, agent, '0/0 passed'))
-          .catch(() => undefined);
-        this.container.runBus.complete(runId);
-      }
+      await Promise.all(
+        jobs.map(async ({ runId, agent }) => {
+          await this.repo.failQueuedRun(runId, msg).catch(() => undefined);
+          await this.closeUnstartedRun(runId, pull, agent);
+        }),
+      );
     };
 
-    let diff: UnifiedDiff;
+    let loaded: LoadedDiff;
     try {
-      diff = await runLog.step('Loading PR diff', () => loadDiff(this.container, this.repo, workspaceId, pull, repo), {
+      loaded = await runLog.step('Loading PR diff', () => loadDiff(this.container, this.repo, pull, repo, runLog), {
         kind: 'tool',
       });
     } catch (err) {
-      runLog.error(`Failed to load PR diff: ${(err as Error).message}`);
-      await failAll(`Failed to load PR diff: ${(err as Error).message}`);
+      runLog.error(`Failed to load PR diff: ${errorText(err)}`);
+      await failAll(`Failed to load PR diff: ${errorText(err)}`);
       return;
     }
+    const { diff } = loaded;
     runLog.info(`Diff ready — ${diff.files.length} changed file(s); starting ${jobs.length} agent run(s)`);
 
     // PR intent — resolved ONCE for all queued agents. It never throws: on a
     // failure the service logs it into every run and we review without it.
     const resolvedIntent = await this.container.intent.resolveForReview(
       workspaceId,
-      pull,
+      loaded.pull,
       repo,
       diff,
       runLog,
       logger,
     );
 
-    for (const { agent, runId } of jobs) {
-      const agentStart = Date.now();
-      logger?.info(
-        { runId, agent: agent.name, provider: agent.provider, model: agent.model, prId: pull.id },
-        `review: agent "${agent.name}" started (${agent.provider}/${agent.model})`,
-      );
-      try {
-        const outcome = await this.runOneAgent(
-          workspaceId,
-          pull,
-          repo,
-          diff,
-          agent,
-          runId,
-          runLog,
-          resolvedIntent?.promptText,
-        );
-        logger?.info(
-          {
-            runId,
-            agent: agent.name,
-            findings: outcome.findings.length,
-            grounding: outcome.grounding,
-            durationMs: Date.now() - agentStart,
-          },
-          `review: agent "${agent.name}" done — ${outcome.findings.length} finding(s)`,
-        );
-      } catch (err) {
-        // runOneAgent already persisted the failure/cancel (status + error +
-        // trace) and completed the bus; here we only log at the run level.
-        const cancelled = err instanceof RunCancelledError;
-        logger?.[cancelled ? 'info' : 'error'](
-          { runId, agent: agent.name, err: (err as Error).message, durationMs: Date.now() - agentStart },
-          `review: agent "${agent.name}" ${cancelled ? 'cancelled' : 'failed'}`,
-        );
+    // One queue per request: each request has its own limit.
+    const queue = new PQueue({ concurrency: REVIEW_CONCURRENCY });
+    await Promise.all(
+      jobs.map((job) =>
+        queue.add(
+          () =>
+            this.runQueuedJob(
+              workspaceId,
+              repo,
+              loaded,
+              job,
+              runLog,
+              resolvedIntent?.promptText,
+              logger,
+            ),
+          { throwOnTimeout: true },
+        ),
+      ),
+    );
+  }
+
+  /**
+   * One queue task: claim the queued row, then review. Never throws, so one
+   * agent cannot reject the whole batch.
+   */
+  private async runQueuedJob(
+    workspaceId: string,
+    repo: RepoRow,
+    loaded: LoadedDiff,
+    { agent, runId }: { agent: AgentRow; runId: string },
+    runLog: RunLogger,
+    intent: string | undefined,
+    logger?: Logger,
+  ): Promise<void> {
+    const { pull } = loaded;
+    const agentStart = Date.now();
+    try {
+      // The DB row decides whether the run may start: no row means it was
+      // cancelled or deleted while queued, so no LLM call is made.
+      if (!(await this.repo.claimQueuedRun(runId))) {
+        await this.closeUnstartedRun(runId, pull, agent);
+        return;
       }
+    } catch (err) {
+      const msg = errorText(err);
+      runLog.forRun(runId, { agent: agent.name }).error(`Failed to start run: ${msg}`);
+      await this.repo.failQueuedRun(runId, msg).catch(() => undefined);
+      await this.closeUnstartedRun(runId, pull, agent);
+      return;
     }
+    logger?.info(
+      { runId, agent: agent.name, provider: agent.provider, model: agent.model, prId: pull.id },
+      `review: agent "${agent.name}" started (${agent.provider}/${agent.model})`,
+    );
+    try {
+      const outcome = await this.runOneAgent(
+        workspaceId,
+        repo,
+        loaded,
+        agent,
+        runId,
+        runLog,
+        intent,
+      );
+      logger?.info(
+        {
+          runId,
+          agent: agent.name,
+          findings: outcome.findings.length,
+          grounding: outcome.grounding,
+          durationMs: Date.now() - agentStart,
+        },
+        `review: agent "${agent.name}" done — ${outcome.findings.length} finding(s)`,
+      );
+    } catch (err) {
+      // runOneAgent already persisted the failure/cancel (status + error +
+      // trace) and completed the bus; here we only log at the run level.
+      const cancelled = err instanceof RunCancelledError;
+      logger?.[cancelled ? 'info' : 'error'](
+        { runId, agent: agent.name, err: errorText(err), durationMs: Date.now() - agentStart },
+        `review: agent "${agent.name}" ${cancelled ? 'cancelled' : 'failed'}`,
+      );
+    }
+  }
+
+  /**
+   * End a run that never reached the agent: save its log and close its stream.
+   * The row's status is left as it is. Best-effort: a deleted run has no row to
+   * hang a trace on.
+   */
+  private async closeUnstartedRun(runId: string, pull: PullRow, agent: AgentRow): Promise<void> {
+    await this.repo
+      .saveRunTrace(runId, this.traceFromBuffer(runId, pull, agent, '0/0 passed'))
+      .catch(() => undefined);
+    this.container.runBus.complete(runId);
   }
 
   /** Execute a single agent's review against a PR, streaming progress. */
   private async runOneAgent(
     workspaceId: string,
-    pull: PullRow,
     repo: RepoRow,
-    diff: UnifiedDiff,
+    { pull, diff, reviewedSha }: LoadedDiff,
     agent: AgentRow,
     runId: string,
     parentLog: RunLogger,
@@ -270,8 +323,9 @@ export class ReviewRunExecutor {
       runLog.result(`Persisted review ${review.id} with ${findingRows.length} finding(s)`);
 
       // Mark the commit this review ran against so the PR list can tell
-      // reviewed / needs-review (head moved) / stale apart.
-      await this.repo.markReviewed(pull.id, pull.headSha);
+      // reviewed / needs-review (head moved) / stale apart. Unknown for stored
+      // files: then the PR keeps its status.
+      if (reviewedSha) await this.repo.markReviewed(pull.id, reviewedSha);
 
       const durationMs = Date.now() - start;
 

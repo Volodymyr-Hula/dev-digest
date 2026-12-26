@@ -269,6 +269,8 @@ export type IndexStatus = z.infer<typeof IndexStatus>;
 // ---- Run request (review trigger; owned by A2, contract lives here) ----
 export const RunRequest = z.object({
   agentId: z.string().optional(),
+  /** A chosen set of agents, run as one multi-agent run. Wins over `all` and `agentId`. */
+  agentIds: z.array(z.string().uuid()).min(1).max(20).optional(),
   all: z.boolean().optional(),
 });
 export type RunRequest = z.infer<typeof RunRequest>;

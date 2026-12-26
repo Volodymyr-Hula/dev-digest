@@ -3,17 +3,25 @@
 "use client";
 
 import React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, API_BASE } from "../api";
 import { notify } from "../toast";
+import { smartDiffKey } from "./smart-diff";
 import type {
   FindingActionKind,
   PrReviewComment,
   ReviewRecord,
-  ReviewRunResponse,
   RunEvent,
   RunSummary,
 } from "@devdigest/shared";
+
+/** Refresh everything on the PR page that a finished agent run changes. */
+export function invalidateRunResults(qc: QueryClient, prId: string) {
+  qc.invalidateQueries({ queryKey: ["pr-active-runs", prId] });
+  qc.invalidateQueries({ queryKey: ["pr-runs", prId] });
+  qc.invalidateQueries({ queryKey: ["reviews", prId] });
+  qc.invalidateQueries({ queryKey: smartDiffKey(prId) });
+}
 
 // ---- Active (in-flight) runs — server-side source of truth ----
 export interface ActiveRun {
@@ -23,27 +31,44 @@ export interface ActiveRun {
   ran_at: string | null;
 }
 
-/** In-flight runs for a PR, from the server (agent_runs where status='running').
-   Survives reloads/devices; polls while anything is running so it self-clears. */
+/** In-flight runs for a PR, from the server (agent_runs that are queued or running).
+   Survives reloads/devices; polls while anything is running so it self-clears.
+   A run that leaves the list has finished: its results are refreshed on any tab of the PR
+   page, also when no event stream is open. */
 export function usePrActiveRuns(prId: string | null | undefined) {
-  return useQuery({
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: ["pr-active-runs", prId],
     queryFn: () => api.get<ActiveRun[]>(`/pulls/${prId}/runs/active`),
     enabled: !!prId,
     refetchInterval: (query) => ((query.state.data?.length ?? 0) > 0 ? 4000 : false),
   });
+
+  const { data } = query;
+  const seen = React.useRef<{ prId: string; runIds: string[] } | null>(null);
+  React.useEffect(() => {
+    if (!prId || !data) return;
+    const runIds = data.map((r) => r.run_id);
+    const before = seen.current?.prId === prId ? seen.current.runIds : [];
+    seen.current = { prId, runIds };
+    if (before.some((id) => !runIds.includes(id))) invalidateRunResults(qc, prId);
+  }, [qc, prId, data]);
+
+  return query;
 }
 
 // ---- Full run history for a PR (every agent_runs row, any status) ----
-/** All runs for a PR — done, failed (with error), cancelled, running. Survives
-   reload (DB-backed). Polls while anything is running so it self-updates. */
+/** All runs for a PR — done, failed (with error), cancelled, running, queued. Survives
+   reload (DB-backed). Polls while anything is queued or running so it self-updates. */
 export function usePrRuns(prId: string | null | undefined) {
   return useQuery({
     queryKey: ["pr-runs", prId],
     queryFn: () => api.get<RunSummary[]>(`/pulls/${prId}/runs`),
     enabled: !!prId,
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((r) => r.status === "running") ? 4000 : false,
+      (query.state.data ?? []).some((r) => r.status === "running" || r.status === "queued")
+        ? 4000
+        : false,
   });
 }
 
@@ -114,27 +139,6 @@ export function useCreatePrComment(prId: string | null | undefined) {
   });
 }
 
-// ---- Run a review (all enabled agents or a specific agent) ----
-export interface RunReviewInput {
-  prId: string;
-  agentId?: string;
-  all?: boolean;
-}
-
-export function useRunReview() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ prId, agentId, all }: RunReviewInput) =>
-      api.post<ReviewRunResponse>(`/pulls/${prId}/review`, {
-        ...(agentId ? { agentId } : {}),
-        ...(all ? { all } : {}),
-      }),
-    onSuccess: (_d, { prId }) => {
-      qc.invalidateQueries({ queryKey: ["reviews", prId] });
-    },
-  });
-}
-
 // ---- Finding actions (accept/dismiss) ----
 export function useFindingAction() {
   const qc = useQueryClient();
@@ -156,6 +160,7 @@ export function useFindingAction() {
       ),
     onSuccess: (_d, { prId }) => {
       if (prId) qc.invalidateQueries({ queryKey: ["reviews", prId] });
+      qc.invalidateQueries({ queryKey: ["multi-agent-run"] });
     },
   });
 }

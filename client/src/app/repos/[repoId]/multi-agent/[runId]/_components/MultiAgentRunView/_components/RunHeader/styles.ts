@@ -1,0 +1,53 @@
+import type { CSSProperties } from "react";
+
+export const s = {
+  header: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+    padding: "20px 32px 14px",
+    borderBottom: "1px solid var(--border)",
+  } satisfies CSSProperties,
+  row: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" } satisfies CSSProperties,
+  configure: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 8,
+    padding: "5px 9px",
+    borderRadius: 6,
+    border: "1px solid var(--border-strong)",
+    background: "var(--bg-elevated)",
+    fontSize: 12.5,
+    color: "var(--text-primary)",
+  } satisfies CSSProperties,
+  title: { fontSize: 18, fontWeight: 700, margin: 0 } satisfies CSSProperties,
+  muted: { fontSize: 13, color: "var(--text-muted)" } satisfies CSSProperties,
+  switch: {
+    display: "inline-flex",
+    gap: 2,
+    marginLeft: "auto",
+    padding: 2,
+    borderRadius: 8,
+    border: "1px solid var(--border)",
+  } satisfies CSSProperties,
+  switchButton: (active: boolean): CSSProperties => ({
+    padding: "4px 12px",
+    borderRadius: 6,
+    border: "none",
+    background: active ? "var(--bg-hover)" : "transparent",
+    color: active ? "var(--text-primary)" : "var(--text-muted)",
+    fontSize: 12.5,
+    fontWeight: 600,
+    cursor: "pointer",
+  }),
+  prTitle: {
+    flex: 1,
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontSize: 14,
+    fontWeight: 600,
+  } satisfies CSSProperties,
+  meta: { fontSize: 13, color: "var(--text-secondary)" } satisfies CSSProperties,
+} as const;

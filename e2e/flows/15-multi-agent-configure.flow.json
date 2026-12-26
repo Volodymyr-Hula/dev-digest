@@ -1,0 +1,19 @@
+{
+  "name": "Multi-Agent Review configure screen",
+  "description": "Sidebar Multi-Agent Review -> 'Pick a pull request first' -> choose PR #482 -> the seeded agents are listed with '—' estimates and the totals are marked partial (the seed has no agent runs). Read-only: the run button is never pressed (flow-format authoring rule 2). SPEC-05 AC-012, AC-013, AC-015, AC-019.",
+  "steps": [
+    { "cmd": ["open", "{BASE}/agents"], "label": "load the agents page (the sidebar is rendered)" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "agents fetch settles" },
+    { "cmd": ["find", "text", "Multi-Agent Review", "click", "--exact"], "label": "open Multi-Agent Review from the sidebar" },
+    { "cmd": ["wait", "--url", "/multi-agent"], "label": "configure route reached" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "pull request and agent fetches settle" },
+    { "cmd": ["wait", "--text", "Pick a pull request first"], "label": "without a PR the placeholder replaces the agent list" },
+    { "cmd": ["select", "[aria-label=\"Pull request\"]", "482"], "label": "choose PR #482" },
+    { "cmd": ["wait", "--url", "pr=482"], "label": "the chosen PR is kept in the URL" },
+    { "cmd": ["wait", "--load", "networkidle"], "label": "latest-run fetch settles" },
+    { "cmd": ["wait", "--text", "Security Reviewer"], "label": "seeded agents are listed" },
+    { "cmd": ["wait", "--text", "Select all"], "label": "the agent list has its Select all control" },
+    { "cmd": ["wait", "--text", "≈ — · — · parallel fan-out"], "label": "no estimate is known without past runs" },
+    { "cmd": ["wait", "--text", "Partial — some ticked agents have no estimate"], "label": "the totals are marked partial" }
+  ]
+}
