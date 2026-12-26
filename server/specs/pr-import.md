@@ -28,7 +28,7 @@ How a repo enters the system, how its PRs are synced from GitHub into Postgres, 
 ## PR detail — `GET /pulls/:id` (`:179`)
 
 - **PI-11** PR must be in the caller's workspace (404 "Pull request not found"), repo must exist (404 "Repo not found").
-- **PI-12** With a token: fetch detail from GitHub, **replace** `pr_files` and `pr_commits` for the PR (delete then insert), and update `body`, `additions`, `deletions`, `files_count`, in one transaction that locks the PR row, so parallel imports never leave two copies (`pulls/service.ts` `importFromGitHub`, `pulls/repository.ts` `saveDetail`). The review executor runs the same import when a PR has no stored files. Only the first 100 files are fetched. `pr_files.patch` is what the reviewer falls back to when `git diff` is unavailable ([review-flow.md](review-flow.md) RF-8).
+- **PI-12** With a token: fetch detail from GitHub, **replace** `pr_files` and `pr_commits` for the PR (delete then insert), and update `head_sha`, `body`, `additions`, `deletions`, `files_count`, in one transaction that locks the PR row, so parallel imports never leave two copies (`pulls/service.ts` `importFromGitHub`, `pulls/repository.ts` `saveDetail`). The review executor runs the same import when `git diff` gives nothing. Only the first 100 files are fetched. `pr_files.patch` is what the reviewer falls back to when both `git diff` and GitHub are unavailable ([review-flow.md](review-flow.md) RF-8).
 - **PI-13** The whole refresh sits in one `try`; **any** error (GitHub, DB) logs a warning and serves persisted `pr_files`/`pr_commits` instead (`getDetail`).
 
 ## Manual poll — `POST /repos/:id/poll` (`modules/polling/routes.ts`)
@@ -52,7 +52,7 @@ How a repo enters the system, how its PRs are synced from GitHub into Postgres, 
 | `updated_at` older than `STALE_DAYS = 7` days | `stale` (`:47-48`) |
 | otherwise | `reviewed` |
 
-`last_reviewed_sha` is written only by a **successful** run ([review-flow.md](review-flow.md) RF-24); failed/cancelled runs leave the PR `needs_review`. Pinned by `test/pulls-status.test.ts`.
+`last_reviewed_sha` is written only by a **successful** run ([review-flow.md](review-flow.md) RF-24); failed/cancelled runs, and a review of stored files while GitHub is unreachable, leave the PR `needs_review`. Pinned by `test/pulls-status.test.ts`.
 
 ## Tests
 

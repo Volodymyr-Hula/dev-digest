@@ -19,7 +19,7 @@ type WarnLogger = { warn: (obj: unknown, msg?: string) => void };
 export class PullDetailService {
   constructor(private readonly deps: PullDetailDeps) {}
 
-  /** Fetch the PR from GitHub and store its files, commits, body and size. Throws when it can't. */
+  /** Fetch the PR from GitHub and store its files, commits, head, body and size. Throws when it can't. */
   async importFromGitHub(pull: PullRow, repo: RepoRow): Promise<PrDetail> {
     const gh = await this.deps.github();
     const detail = await gh.getPullRequest({ owner: repo.owner, name: repo.name }, pull.number);

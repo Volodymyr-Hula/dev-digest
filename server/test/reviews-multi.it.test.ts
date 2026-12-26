@@ -528,7 +528,7 @@ d('multi-agent review run lifecycle (Testcontainers pg)', () => {
     });
   });
 
-  describe('a PR whose page was never opened (no stored files) and git diff fails', () => {
+  describe('git diff fails, so the PR files come from GitHub', () => {
     const PATCH = '@@ -10,3 +10,4 @@\n   port: 3000,\n+  importedFromGitHub: true,\n   redisUrl: x,';
     const file = (path: string, patch?: string) => ({ path, additions: 1, deletions: 0, patch });
     const filesOf = (prId: string) => db().select().from(t.prFiles).where(eq(t.prFiles.prId, prId));
@@ -573,20 +573,81 @@ d('multi-agent review run lifecycle (Testcontainers pg)', () => {
       expect((await filesOf(pr.id)).map((f) => f.path).sort()).toEqual(['src/config.ts', 'src/other.ts']);
     });
 
-    it('does not ask GitHub when the files are already stored', async () => {
-      const github = new MockGitHubClient();
-      const imports = vi.spyOn(github, 'getPullRequest');
+    const OLD_PATCH = PATCH.replace('importedFromGitHub', 'storedForOldHead');
+    const pullRow = async (prId: string) =>
+      (await db().select().from(t.pullRequests).where(eq(t.pullRequests.id, prId)))[0]!;
+
+    /** One agent reviews a PR that has files of an older head stored. */
+    async function reviewWithStoredFiles(github: MockGitHubClient) {
       const h = await boot({ github });
       h.git.fail = true;
       const { pr } = await setupPr();
-      await db().insert(t.prFiles).values({ prId: pr.id, path: 'src/config.ts', patch: PATCH });
+      await db().insert(t.prFiles).values({ prId: pr.id, path: 'src/config.ts', patch: OLD_PATCH });
       const agent = await makeAgent(h);
+      const body = await start(h, pr.id, { agentIds: [agent.id] });
+      const runId = body.runs[0]!.run_id;
+      await finished(pr.id, [runId]);
+      expect(await statuses(pr.id, [runId])).toEqual(['done']);
+      const trace = await get(h, `/runs/${runId}/trace`);
+      return { h, pr, log: trace.log.map((l: { msg: string }) => l.msg) as string[] };
+    }
 
+    it('replaces stored files of an older head and marks the head GitHub returned as reviewed', async () => {
+      // The PR row still holds a1b2c3d4: GitHub is ahead of the last list sync.
+      const { h, pr, log } = await reviewWithStoredFiles(
+        new MockGitHubClient({
+          detail: { head_sha: 'newhead1', files: [file('src/config.ts', PATCH)] },
+        }),
+      );
+
+      expect(h.llm.batch[0]!.prompt).toContain('importedFromGitHub: true');
+      expect(h.llm.batch[0]!.prompt).not.toContain('storedForOldHead');
+      expect((await filesOf(pr.id)).map((f) => f.patch)).toEqual([PATCH]);
+      expect(await pullRow(pr.id)).toMatchObject({ headSha: 'newhead1', lastReviewedSha: 'newhead1' });
+      expect(log.filter((m) => m.startsWith('Warning'))).toEqual([]);
+    });
+
+    it('reviews the stored files when GitHub is unreachable: warns and does not mark the head as reviewed', async () => {
+      const github = new MockGitHubClient();
+      vi.spyOn(github, 'getPullRequest').mockRejectedValue(new Error('GitHub is down'));
+      const { h, pr, log } = await reviewWithStoredFiles(github);
+
+      expect(h.llm.batch[0]!.prompt).toContain('storedForOldHead: true');
+      expect(log).toContainEqual(expect.stringMatching(/^Warning: .*GitHub is down.*may be older than the PR head/));
+      expect(await pullRow(pr.id)).toMatchObject({ headSha: 'a1b2c3d4', lastReviewedSha: null });
+    });
+
+    it('marks the PR head as reviewed when git diff works, without asking GitHub', async () => {
+      const github = new MockGitHubClient({ detail: { head_sha: 'newhead1' } });
+      const imports = vi.spyOn(github, 'getPullRequest');
+      const h = await boot({ github });
+      const { pr } = await setupPr();
+      const agent = await makeAgent(h);
       const body = await start(h, pr.id, { agentIds: [agent.id] });
       await finished(pr.id, [body.runs[0]!.run_id]);
 
-      expect(await statuses(pr.id, [body.runs[0]!.run_id])).toEqual(['done']);
       expect(imports).not.toHaveBeenCalled();
+      expect((await pullRow(pr.id)).lastReviewedSha).toBe('a1b2c3d4');
+    });
+
+    it("gives the imported description and head to the agents' prompt and to intent in the first run", async () => {
+      const h = await boot({
+        github: new MockGitHubClient({
+          detail: { body: 'FRESH-DESCRIPTION', head_sha: 'newhead1', files: [file('src/config.ts', PATCH)] },
+        }),
+      });
+      h.git.fail = true;
+      const { pr } = await setupPr();
+      // Known from the PR list only: the list has no description.
+      await db().update(t.pullRequests).set({ body: null }).where(eq(t.pullRequests.id, pr.id));
+      const agents = await makeAgents(h, 2);
+
+      const body = await start(h, pr.id, { agentIds: agents.map((a) => a.id) });
+      await finished(pr.id, body.runs.map((r) => r.run_id));
+
+      expect(h.llm.batch).toHaveLength(2);
+      for (const call of h.llm.batch) expect(call.prompt).toContain('FRESH-DESCRIPTION');
+      expect(h.resolveIntent.mock.calls[0]![1]).toMatchObject({ body: 'FRESH-DESCRIPTION', headSha: 'newhead1' });
     });
 
     it.each([
@@ -601,7 +662,7 @@ d('multi-agent review run lifecycle (Testcontainers pg)', () => {
       const body = await start(h, pr.id, { agentIds: agents.map((a) => a.id) });
       await finished(pr.id, body.runs.map((r) => r.run_id));
 
-      await expectFailedUnreviewed(h, pr.id, /no diff to review: neither git nor GitHub/);
+      await expectFailedUnreviewed(h, pr.id, /no diff to review: the PR files hold no changed lines/);
     });
 
     it('fails every run with the reason when GitHub cannot be reached', async () => {

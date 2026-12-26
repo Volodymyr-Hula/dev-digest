@@ -22,6 +22,8 @@ export class PullsRepository {
         .update(t.pullRequests)
         .set({
           body: detail.body ?? null,
+          // The files below belong to this head, which may be newer than the last list sync.
+          headSha: detail.head_sha,
           // Diff stats aren't on GitHub's PR-list payload — backfill them from
           // the detail fetch so the Pull Requests list shows real size/files.
           additions: detail.additions,

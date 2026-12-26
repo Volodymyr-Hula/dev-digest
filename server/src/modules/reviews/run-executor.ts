@@ -8,7 +8,7 @@ import type { AgentRow, RepoRow } from '../../db/rows.js';
 import type { ReviewRepository, FindingRow, PullRow, ReviewRow } from './repository.js';
 import { REVIEW_CONCURRENCY, REVIEW_STRATEGY } from './constants.js';
 import { renderSkillsForPrompt, taskLine } from './helpers.js';
-import { loadDiff } from './diff-loader.js';
+import { loadDiff, type LoadedDiff } from './diff-loader.js';
 
 /** Thrown by a run when the user cancels it mid-flight (between map files). */
 export class RunCancelledError extends Error {
@@ -87,9 +87,9 @@ export class ReviewRunExecutor {
       );
     };
 
-    let diff: UnifiedDiff;
+    let loaded: LoadedDiff;
     try {
-      diff = await runLog.step('Loading PR diff', () => loadDiff(this.container, this.repo, pull, repo, runLog), {
+      loaded = await runLog.step('Loading PR diff', () => loadDiff(this.container, this.repo, pull, repo, runLog), {
         kind: 'tool',
       });
     } catch (err) {
@@ -97,13 +97,14 @@ export class ReviewRunExecutor {
       await failAll(`Failed to load PR diff: ${errorText(err)}`);
       return;
     }
+    const { diff } = loaded;
     runLog.info(`Diff ready — ${diff.files.length} changed file(s); starting ${jobs.length} agent run(s)`);
 
     // PR intent — resolved ONCE for all queued agents. It never throws: on a
     // failure the service logs it into every run and we review without it.
     const resolvedIntent = await this.container.intent.resolveForReview(
       workspaceId,
-      pull,
+      loaded.pull,
       repo,
       diff,
       runLog,
@@ -118,9 +119,8 @@ export class ReviewRunExecutor {
           () =>
             this.runQueuedJob(
               workspaceId,
-              pull,
               repo,
-              diff,
+              loaded,
               job,
               runLog,
               resolvedIntent?.promptText,
@@ -138,14 +138,14 @@ export class ReviewRunExecutor {
    */
   private async runQueuedJob(
     workspaceId: string,
-    pull: PullRow,
     repo: RepoRow,
-    diff: UnifiedDiff,
+    loaded: LoadedDiff,
     { agent, runId }: { agent: AgentRow; runId: string },
     runLog: RunLogger,
     intent: string | undefined,
     logger?: Logger,
   ): Promise<void> {
+    const { pull } = loaded;
     const agentStart = Date.now();
     try {
       // The DB row decides whether the run may start: no row means it was
@@ -168,9 +168,8 @@ export class ReviewRunExecutor {
     try {
       const outcome = await this.runOneAgent(
         workspaceId,
-        pull,
         repo,
-        diff,
+        loaded,
         agent,
         runId,
         runLog,
@@ -212,9 +211,8 @@ export class ReviewRunExecutor {
   /** Execute a single agent's review against a PR, streaming progress. */
   private async runOneAgent(
     workspaceId: string,
-    pull: PullRow,
     repo: RepoRow,
-    diff: UnifiedDiff,
+    { pull, diff, reviewedSha }: LoadedDiff,
     agent: AgentRow,
     runId: string,
     parentLog: RunLogger,
@@ -325,8 +323,9 @@ export class ReviewRunExecutor {
       runLog.result(`Persisted review ${review.id} with ${findingRows.length} finding(s)`);
 
       // Mark the commit this review ran against so the PR list can tell
-      // reviewed / needs-review (head moved) / stale apart.
-      await this.repo.markReviewed(pull.id, pull.headSha);
+      // reviewed / needs-review (head moved) / stale apart. Unknown for stored
+      // files: then the PR keeps its status.
+      if (reviewedSha) await this.repo.markReviewed(pull.id, reviewedSha);
 
       const durationMs = Date.now() - start;
 
