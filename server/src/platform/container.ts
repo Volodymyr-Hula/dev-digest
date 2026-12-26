@@ -49,6 +49,8 @@ import { BriefRepository } from '../modules/brief/repository.js';
 import { BriefService } from '../modules/brief/service.js';
 import { EvalsRepository } from '../modules/evals/repository.js';
 import { EvalsService } from '../modules/evals/service.js';
+import { PullsRepository } from '../modules/pulls/repository.js';
+import { PullDetailService } from '../modules/pulls/service.js';
 import { MultiAgentRepository } from '../modules/multi-agent/repository.js';
 import { MultiAgentService } from '../modules/multi-agent/service.js';
 
@@ -113,6 +115,7 @@ export class Container {
   private _brief?: BriefService;
   private _evals?: EvalsService;
   private _multiAgent?: MultiAgentService;
+  private _pullDetail?: PullDetailService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -286,6 +289,16 @@ export class Container {
       reads: this.reviewRepo,
     });
     return this._multiAgent;
+  }
+
+  /** PR detail import: the PR page and the review executor share it (GitHub resolved at use time). */
+  get pullDetailService(): PullDetailService {
+    this._pullDetail ??= new PullDetailService({
+      repo: new PullsRepository(this.db),
+      reads: this.reviewRepo,
+      github: () => this.github(),
+    });
+    return this._pullDetail;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

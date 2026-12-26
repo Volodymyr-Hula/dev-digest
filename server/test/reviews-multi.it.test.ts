@@ -6,7 +6,7 @@ import { startPg, dockerAvailable, type PgFixture } from './helpers/pg.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/platform/config.js';
 import { DEFAULT_WORKSPACE_NAME, seed } from '../src/db/seed.js';
-import { MockLLMProvider, MockEmbedder, MockGitClient } from '../src/adapters/mocks.js';
+import { MockLLMProvider, MockEmbedder, MockGitClient, MockGitHubClient } from '../src/adapters/mocks.js';
 import { ReviewRepository } from '../src/modules/reviews/repository.js';
 import type { IntentResolver } from '../src/modules/intent/types.js';
 import * as t from '../src/db/schema.js';
@@ -210,7 +210,7 @@ d('multi-agent review run lifecycle (Testcontainers pg)', () => {
 
   const db = () => pg.handle.db;
 
-  async function boot(opts: { holdLlm?: boolean; holdDiff?: boolean } = {}) {
+  async function boot(opts: { holdLlm?: boolean; holdDiff?: boolean; github?: MockGitHubClient } = {}) {
     const llm = new GatedLlm(opts.holdLlm ?? false);
     const git = new GatedGit(opts.holdDiff ?? false);
     const resolveIntent = vi.fn<IntentResolver['resolveForReview']>(
@@ -222,6 +222,7 @@ d('multi-agent review run lifecycle (Testcontainers pg)', () => {
       overrides: {
         embedder: new MockEmbedder(),
         git,
+        ...(opts.github ? { github: opts.github } : {}),
         llm: { openai: llm, anthropic: llm, openrouter: llm },
         intent: { resolveForReview: resolveIntent },
       },
@@ -524,6 +525,97 @@ d('multi-agent review run lifecycle (Testcontainers pg)', () => {
         res.statusCode === 200 &&
         res.json().log.some((l: { msg: string }) => l.msg.includes('patch store offline'))
       );
+    });
+  });
+
+  describe('a PR whose page was never opened (no stored files) and git diff fails', () => {
+    const PATCH = '@@ -10,3 +10,4 @@\n   port: 3000,\n+  importedFromGitHub: true,\n   redisUrl: x,';
+    const file = (path: string, patch?: string) => ({ path, additions: 1, deletions: 0, patch });
+    const filesOf = (prId: string) => db().select().from(t.prFiles).where(eq(t.prFiles.prId, prId));
+
+    /** Every run of the PR failed with `error`, nothing was reviewed and no LLM was asked. */
+    async function expectFailedUnreviewed(h: Harness, prId: string, error: RegExp) {
+      for (const row of await rowsOf(prId)) {
+        expect(row).toMatchObject({ status: 'failed', error: expect.stringMatching(error) });
+      }
+      expect(h.llm.batch).toHaveLength(0);
+      // Intent derivation is an LLM call too.
+      expect(h.resolveIntent).not.toHaveBeenCalled();
+      expect(await get(h, `/pulls/${prId}/reviews`)).toEqual([]);
+      const [pr] = await db().select().from(t.pullRequests).where(eq(t.pullRequests.id, prId));
+      expect(pr!.lastReviewedSha).toBeNull();
+    }
+
+    it('imports the files from GitHub; two parallel requests review them and store each file once', async () => {
+      const github = new MockGitHubClient({
+        detail: { files: [file('src/config.ts', PATCH), file('src/other.ts', PATCH)] },
+      });
+      const imports = vi.spyOn(github, 'getPullRequest');
+      const h = await boot({ holdDiff: true, github });
+      h.git.fail = true;
+      const { pr } = await setupPr();
+      const agents = await makeAgents(h, 3);
+      const agentIds = agents.map((a) => a.id);
+
+      const first = await start(h, pr.id, { agentIds });
+      const second = await start(h, pr.id, { agentIds });
+      await until('both diff loads to start', () => h.git.diffed.length === 2);
+      h.git.gate.open();
+      const runIds = [...first.runs, ...second.runs].map((r) => r.run_id);
+      await finished(pr.id, runIds);
+
+      expect(await statuses(pr.id, runIds)).toEqual(Array(6).fill('done'));
+      // Every agent saw the imported patch, not an empty diff.
+      expect(h.llm.batch).toHaveLength(6);
+      for (const call of h.llm.batch) expect(call.prompt).toContain('importedFromGitHub: true');
+      // One import per request at most, never one per agent.
+      expect(imports.mock.calls.length).toBeLessThanOrEqual(2);
+      expect((await filesOf(pr.id)).map((f) => f.path).sort()).toEqual(['src/config.ts', 'src/other.ts']);
+    });
+
+    it('does not ask GitHub when the files are already stored', async () => {
+      const github = new MockGitHubClient();
+      const imports = vi.spyOn(github, 'getPullRequest');
+      const h = await boot({ github });
+      h.git.fail = true;
+      const { pr } = await setupPr();
+      await db().insert(t.prFiles).values({ prId: pr.id, path: 'src/config.ts', patch: PATCH });
+      const agent = await makeAgent(h);
+
+      const body = await start(h, pr.id, { agentIds: [agent.id] });
+      await finished(pr.id, [body.runs[0]!.run_id]);
+
+      expect(await statuses(pr.id, [body.runs[0]!.run_id])).toEqual(['done']);
+      expect(imports).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['has no files', []],
+      ['has only files without a patch', [file('logo.png')]],
+    ])('fails every run without an LLM call when the PR on GitHub %s', async (_case, files) => {
+      const h = await boot({ github: new MockGitHubClient({ detail: { files } }) });
+      h.git.fail = true;
+      const { pr } = await setupPr();
+      const agents = await makeAgents(h, 2);
+
+      const body = await start(h, pr.id, { agentIds: agents.map((a) => a.id) });
+      await finished(pr.id, body.runs.map((r) => r.run_id));
+
+      await expectFailedUnreviewed(h, pr.id, /no diff to review: neither git nor GitHub/);
+    });
+
+    it('fails every run with the reason when GitHub cannot be reached', async () => {
+      const github = new MockGitHubClient();
+      vi.spyOn(github, 'getPullRequest').mockRejectedValue(new Error('GitHub is down'));
+      const h = await boot({ github });
+      h.git.fail = true;
+      const { pr } = await setupPr();
+      const agents = await makeAgents(h, 2);
+
+      const body = await start(h, pr.id, { agentIds: agents.map((a) => a.id) });
+      await finished(pr.id, body.runs.map((r) => r.run_id));
+
+      await expectFailedUnreviewed(h, pr.id, /could not import the PR files from GitHub \(GitHub is down\)/);
     });
   });
 

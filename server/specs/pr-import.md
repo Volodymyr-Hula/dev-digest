@@ -28,8 +28,8 @@ How a repo enters the system, how its PRs are synced from GitHub into Postgres, 
 ## PR detail — `GET /pulls/:id` (`:179`)
 
 - **PI-11** PR must be in the caller's workspace (404 "Pull request not found"), repo must exist (404 "Repo not found").
-- **PI-12** With a token: fetch detail from GitHub, **replace** `pr_files` and `pr_commits` for the PR (delete then insert), and update `body`, `additions`, `deletions`, `files_count` (`:201-235`). `pr_files.patch` is what the reviewer falls back to when `git diff` is unavailable ([review-flow.md](review-flow.md) RF-8).
-- **PI-13** The whole refresh sits in one `try`; **any** error (GitHub, DB) logs a warning and serves persisted `pr_files`/`pr_commits` instead (`:238-269`).
+- **PI-12** With a token: fetch detail from GitHub, **replace** `pr_files` and `pr_commits` for the PR (delete then insert), and update `body`, `additions`, `deletions`, `files_count`, in one transaction that locks the PR row, so parallel imports never leave two copies (`pulls/service.ts` `importFromGitHub`, `pulls/repository.ts` `saveDetail`). The review executor runs the same import when a PR has no stored files. Only the first 100 files are fetched. `pr_files.patch` is what the reviewer falls back to when `git diff` is unavailable ([review-flow.md](review-flow.md) RF-8).
+- **PI-13** The whole refresh sits in one `try`; **any** error (GitHub, DB) logs a warning and serves persisted `pr_files`/`pr_commits` instead (`getDetail`).
 
 ## Manual poll — `POST /repos/:id/poll` (`modules/polling/routes.ts`)
 

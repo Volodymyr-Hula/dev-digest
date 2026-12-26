@@ -17,7 +17,7 @@ sequenceDiagram
   S-->>C: 200 { pr_id, multi_agent_run_id, runs[], reviews: [] }
   S--)X: executeRuns (fire-and-forget)
   C->>B: GET /runs/:id/events (SSE, replay-first)
-  X->>X: loadDiff (git, else pr_files)
+  X->>X: loadDiff (git, else pr_files, else GitHub import)
   par at most 4 agents at a time
     X->>DB: claim: queued → running (no row: skip, no LLM call)
     X->>X: repo-intel context (best effort)
@@ -55,7 +55,7 @@ sequenceDiagram
 ## 2. Context assembly (`reviews/run-executor.ts`)
 
 - **RF-7** One `RunLogger` fans out over all queued run ids (`run-executor.ts:65`); shared pre-work events land in every run's buffer and therefore in every run's persisted trace.
-- **RF-8** Diff load (`diff-loader.ts:20-37`): `container.git.diff({owner,name}, pull.base, pull.headSha)`; if that throws **or** yields zero files, the diff is rebuilt from `pr_files.patch` rows (rows with null patch are skipped). The result is a parsed `UnifiedDiff`.
+- **RF-8** Diff load (`diff-loader.ts:20-37`): `container.git.diff({owner,name}, pull.base, pull.headSha)`; if that throws (a shallow clone has no merge base) **or** yields zero files, the reason goes to the run log and the diff is rebuilt from `pr_files.patch` rows (rows with null patch are skipped). With no `pr_files` rows the PR is first imported from GitHub (`pullDetailService.importFromGitHub`, [pr-import.md](pr-import.md) PI-12). A diff that is still empty is an error (RF-9), so no agent runs, and no LLM is called, on a PR nobody has seen. GitHub returns at most the first 100 files (no pagination). The result is a parsed `UnifiedDiff`.
 - **RF-9** If the diff load throws, every run that is still `queued` is failed together (one cancelled meanwhile stays `cancelled`): `status='failed'`, `error='Failed to load PR diff: …'`, tokens 0, `cost_usd` null, `grounding='0/0 passed'`, a trace built from the bus buffer is saved, and the bus completes (`run-executor.ts` `failAll`, `run.repo.ts` `failQueuedRun`).
 - **RF-10** Agents run **in parallel, at most 4 at a time per request** (`REVIEW_CONCURRENCY`, one `PQueue` per `executeRuns` call); the rest stay `queued` and start in request order as slots free up. Two requests have separate limits. A run starts only by claiming its row (`claimQueuedRun`: `queued` → `running`); without a row to claim it was cancelled or deleted, so its log is saved and no LLM call is made. Diff and intent are resolved once per request. A failure in one agent never affects the others (`runQueuedJob` catches everything).
 - **RF-11** The provider comes from `container.llm(agent.provider)` (`:161`). A missing key throws `ConfigError`, which is caught below and persisted as a failed run (not a 5xx on the original request).

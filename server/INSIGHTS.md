@@ -11,6 +11,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Expect `git diff base...head` to fail on a real imported repo, so `pr_files` is the reviewer's usual diff source** — clones are shallow (`CLONE_DEPTH=1`) and have no merge base; mocks (`MockGitClient.diff`) always succeed and hide it. In tests of the review path also run the case where git fails and `pr_files` is empty. Evidence: `src/modules/reviews/diff-loader.ts`; run log `Diff ready — 0 changed file(s)` on a PR started from Configure run. (2026-12-26)
 - **Don't import runtime code into `modules/evals/scorer.ts`, not even a pure helper from `platform/`** — `test/evals-scorer.test.ts` "purity of the scorer" (SPEC-04 AC-074) allows only `import type` from `@devdigest/shared` and `./types.js`. Keep a copy of the rule and tie the two with a parity test, as `test/finding-location.test.ts` does for `matches` ↔ `sharesLine`. (2026-12-24)
 - **Assert run columns written by the executor through a real `POST /pulls/:id/review`, not through rows the test inserted** — `finished_at` and `agent_name` were covered only by inserted rows, so nothing would have failed if the code stopped writing them. Evidence: `test/multi-agent.it.test.ts` vs `test/reviews-multi.it.test.ts`. (2026-12-24)
 - **Finish every `running` row before an it-test builds a second app on the same DB** — `buildApp` runs both boot reapers, so it fails all running agent and eval runs left by earlier tests in the file. Evidence: `src/app.ts:83,90`; `test/evals-runs.it.test.ts` AC-053. (2026-12-13)
@@ -46,6 +47,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-26 — empty diff approved by all agents (GitHub import in `loadDiff`, `PullDetailService`) → shallow-clone diff entry.
 - 2026-12-24 — multi-agent review backend (SPEC-05) → docker info timeout, scorer purity, executor-written columns, ReviewRepository spy exception.
 - 2026-12-13 — agent evals implementation (`modules/evals`) → Drizzle error leak, DB-safe model text, reapers in it-tests.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → pasted-diff parser traps.
