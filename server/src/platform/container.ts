@@ -53,6 +53,13 @@ import { PullsRepository } from '../modules/pulls/repository.js';
 import { PullDetailService } from '../modules/pulls/service.js';
 import { MultiAgentRepository } from '../modules/multi-agent/repository.js';
 import { MultiAgentService } from '../modules/multi-agent/service.js';
+import { LocalRunnerBundleSource } from '../adapters/runner-bundle/local.js';
+import type { RunnerBundleSource } from '../modules/ci/types.js';
+import { CiRepository } from '../modules/ci/repository.js';
+import { CiService } from '../modules/ci/service.js';
+import { CiSyncService } from '../modules/ci/sync.js';
+import { PullsRepository } from '../modules/pulls/repository.js';
+import { PullsService } from '../modules/pulls/service.js';
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -81,6 +88,8 @@ export interface ContainerOverrides {
   intent?: IntentResolver;
   /** Project-context resolver the review executor calls — tests inject a fake. */
   projectContext?: ProjectContextResolver;
+  /** The built agent-runner an export commits — tests inject a fake. */
+  runnerBundle?: RunnerBundleSource;
 }
 
 export class Container {
@@ -116,6 +125,10 @@ export class Container {
   private _evals?: EvalsService;
   private _multiAgent?: MultiAgentService;
   private _pullDetail?: PullDetailService;
+  private _runnerBundle?: RunnerBundleSource;
+  private _ci?: CiService;
+  private _ciSync?: CiSyncService;
+  private _pulls?: PullsService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -299,6 +312,35 @@ export class Container {
       github: () => this.github(),
     });
     return this._pullDetail;
+  get runnerBundle(): RunnerBundleSource {
+    if (this.overrides.runnerBundle) return this.overrides.runnerBundle;
+    return (this._runnerBundle ??= new LocalRunnerBundleSource(this.config.agentRunnerDist));
+  }
+
+  /** The Export-to-CI service: lazy, cached, narrow deps (GitHub resolved at use time, no LLM). */
+  get ciService(): CiService {
+    this._ci ??= new CiService({
+      repo: new CiRepository(this.db),
+      agents: this.agentsRepo,
+      runner: this.runnerBundle,
+      github: () => this.github(),
+    });
+    return this._ci;
+  }
+
+  /** The CI result sync: one per app, so that concurrent requests share a running sync. */
+  get ciSyncService(): CiSyncService {
+    this._ciSync ??= new CiSyncService({
+      repo: new CiRepository(this.db),
+      github: () => this.github(),
+    });
+    return this._ciSync;
+  }
+
+  /** PR-list reads that already left the legacy `pulls` route handlers. */
+  get pullsService(): PullsService {
+    this._pulls ??= new PullsService({ repo: new PullsRepository(this.db) });
+    return this._pulls;
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

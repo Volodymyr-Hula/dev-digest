@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import agents from "../../messages/en/agents.json";
 import blast from "../../messages/en/blast.json";
 import brief from "../../messages/en/brief.json";
+import ci from "../../messages/en/ci.json";
 import common from "../../messages/en/common.json";
 import conventions from "../../messages/en/conventions.json";
 import evalMessages from "../../messages/en/eval.json";

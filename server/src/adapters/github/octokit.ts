@@ -13,10 +13,38 @@ import type {
   IssueMeta,
   PathPull,
   PathPulls,
+  GitHubWorkflowRun,
+  GitHubWorkflowJob,
+  GitHubArtifact,
+  ArtifactDownload,
 } from '@devdigest/shared';
 import { withRetry, withTimeout } from '../../platform/resilience.js';
 
 const TIMEOUT = 30_000;
+const COMMIT_TIMEOUT = 120_000;
+
+function hasStatus(err: unknown, ...statuses: number[]): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return status !== undefined && statuses.includes(status);
+}
+
+/** Read a body, stopping as soon as it passes `maxBytes` (declared sizes are not trusted). */
+async function readCapped(res: Response, maxBytes: number): Promise<ArtifactDownload> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = res.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return { ok: false, reason: 'too_large' };
+    }
+    chunks.push(value);
+  }
+  return { ok: true, bytes: new Uint8Array(Buffer.concat(chunks, total)) };
+}
 
 function mapStatus(state: string, merged: boolean | undefined): PrStatus {
   if (merged) return 'merged';
@@ -26,7 +54,8 @@ function mapStatus(state: string, merged: boolean | undefined): PrStatus {
 
 /**
  * GitHubClient over Octokit REST — thin. PAT auth (fine-grained).
- * Reads PR list/detail/files/commits/issue; posts reviews; opens PRs.
+ * Reads PR list/detail/files/commits/issue and Actions runs/jobs/artifacts;
+ * posts reviews; commits files; opens PRs.
  */
 export class OctokitGitHubClient implements GitHubClient {
   private octokit: Octokit;
@@ -267,21 +296,24 @@ export class OctokitGitHubClient implements GitHubClient {
     repo: RepoRef,
     payload: CommitFilesPayload,
   ): Promise<{ branch: string }> {
-    return withRetry(() =>
+    const owner = repo.owner;
+    const name = repo.name;
+    const g = this.octokit.rest.git;
+    const fromBase = payload.startFrom === 'base';
+
+    const { sha, branchExists } = await withRetry(() =>
       withTimeout(
         (async () => {
-          const owner = repo.owner;
-          const name = repo.name;
-          const g = this.octokit.rest.git;
-
-          // Parent commit: the target branch if it already exists, else the base.
-          let parentSha: string;
-          let branchExists = false;
+          let branchSha: string | null = null;
           try {
             const ref = await g.getRef({ owner, repo: name, ref: `heads/${payload.branch}` });
-            parentSha = ref.data.object.sha;
-            branchExists = true;
-          } catch {
+            branchSha = ref.data.object.sha;
+          } catch (err) {
+            if (!hasStatus(err, 404)) throw err;
+          }
+
+          let parentSha = fromBase ? null : branchSha;
+          if (parentSha === null) {
             const baseRef = await g.getRef({ owner, repo: name, ref: `heads/${payload.base}` });
             parentSha = baseRef.data.object.sha;
           }
@@ -307,28 +339,26 @@ export class OctokitGitHubClient implements GitHubClient {
             tree: tree.data.sha,
             parents: [parentSha],
           });
-
-          if (branchExists) {
-            await g.updateRef({
-              owner,
-              repo: name,
-              ref: `heads/${payload.branch}`,
-              sha: commit.data.sha,
-              force: true,
-            });
-          } else {
-            await g.createRef({
-              owner,
-              repo: name,
-              ref: `refs/heads/${payload.branch}`,
-              sha: commit.data.sha,
-            });
-          }
-          return { branch: payload.branch };
+          return { sha: commit.data.sha, branchExists: branchSha !== null };
         })(),
-        TIMEOUT,
+        COMMIT_TIMEOUT,
       ),
     );
+
+    // Outside withRetry: a repeated attempt would add a second commit to the branch.
+    await withTimeout<unknown>(
+      branchExists
+        ? g.updateRef({
+            owner,
+            repo: name,
+            ref: `heads/${payload.branch}`,
+            sha,
+            force: fromBase,
+          })
+        : g.createRef({ owner, repo: name, ref: `refs/heads/${payload.branch}`, sha }),
+      COMMIT_TIMEOUT,
+    );
+    return { branch: payload.branch };
   }
 
   async findOpenPr(repo: RepoRef, branch: string): Promise<{ url: string } | null> {
@@ -348,6 +378,182 @@ export class OctokitGitHubClient implements GitHubClient {
         TIMEOUT,
       ),
     );
+  }
+
+  async getDefaultBranch(repo: RepoRef): Promise<string> {
+    const res = await withRetry(() =>
+      withTimeout(this.octokit.rest.repos.get({ owner: repo.owner, repo: repo.name }), TIMEOUT),
+    );
+    return res.data.default_branch;
+  }
+
+  async getFileText(repo: RepoRef, path: string, ref: string): Promise<string | null> {
+    try {
+      const { data } = await withRetry(() =>
+        withTimeout(
+          this.octokit.rest.repos.getContent({ owner: repo.owner, repo: repo.name, path, ref }),
+          TIMEOUT,
+        ),
+      );
+      // Directories, symlinks and files over 1 MB (encoding "none") carry no text here.
+      if (Array.isArray(data) || data.type !== 'file' || data.encoding !== 'base64') {
+        throw new Error(`Not a readable file: ${path}`);
+      }
+      return Buffer.from(data.content, 'base64').toString('utf8');
+    } catch (err) {
+      if (hasStatus(err, 404)) return null;
+      throw err;
+    }
+  }
+
+  async listWorkflowRuns(
+    repo: RepoRef,
+    workflowFile: string,
+    opts: { page: number; perPage: number },
+  ): Promise<GitHubWorkflowRun[]> {
+    try {
+      const res = await withRetry(() =>
+        withTimeout(
+          this.octokit.rest.actions.listWorkflowRuns({
+            owner: repo.owner,
+            repo: repo.name,
+            workflow_id: workflowFile,
+            event: 'pull_request',
+            page: opts.page,
+            per_page: opts.perPage,
+          }),
+          TIMEOUT,
+        ),
+      );
+      return res.data.workflow_runs.map((r) => ({
+        id: r.id,
+        attempt: r.run_attempt ?? 1,
+        path: r.path,
+        event: r.event,
+        status: r.status ?? '',
+        headSha: r.head_sha,
+        headBranch: r.head_branch,
+        headRepo: r.head_repository?.full_name ?? null,
+        pullNumbers: (r.pull_requests ?? []).map((p) => p.number),
+        createdAt: r.created_at,
+      }));
+    } catch (err) {
+      if (hasStatus(err, 404)) return [];
+      throw err;
+    }
+  }
+
+  async listWorkflowJobs(repo: RepoRef, runId: number): Promise<GitHubWorkflowJob[]> {
+    const jobs = await withRetry(() =>
+      withTimeout(
+        this.octokit.paginate(this.octokit.rest.actions.listJobsForWorkflowRun, {
+          owner: repo.owner,
+          repo: repo.name,
+          run_id: runId,
+          filter: 'all',
+          per_page: 100,
+        }),
+        TIMEOUT,
+      ),
+    );
+    return jobs.map((j) => ({
+      id: j.id,
+      runId: j.run_id,
+      attempt: j.run_attempt ?? 1,
+      name: j.name,
+      status: j.status,
+      conclusion: j.conclusion,
+      startedAt: j.started_at,
+      completedAt: j.completed_at,
+      htmlUrl: j.html_url,
+      steps: (j.steps ?? []).map((s) => ({ name: s.name, conclusion: s.conclusion })),
+    }));
+  }
+
+  async listRunArtifacts(repo: RepoRef, runId: number): Promise<GitHubArtifact[]> {
+    const artifacts = await withRetry(() =>
+      withTimeout(
+        this.octokit.paginate(this.octokit.rest.actions.listWorkflowRunArtifacts, {
+          owner: repo.owner,
+          repo: repo.name,
+          run_id: runId,
+          per_page: 100,
+        }),
+        TIMEOUT,
+      ),
+    );
+    return artifacts.map((a) => ({
+      id: a.id,
+      name: a.name,
+      sizeBytes: a.size_in_bytes,
+      expired: a.expired,
+    }));
+  }
+
+  async downloadArtifact(
+    repo: RepoRef,
+    artifactId: number,
+    opts: { maxBytes: number },
+  ): Promise<ArtifactDownload> {
+    try {
+      return await withRetry(() =>
+        withTimeout(this.fetchArtifact(repo, artifactId, opts.maxBytes), TIMEOUT),
+      );
+    } catch (err) {
+      if (hasStatus(err, 404, 410)) return { ok: false, reason: 'gone' };
+      throw err;
+    }
+  }
+
+  private async fetchArtifact(
+    repo: RepoRef,
+    artifactId: number,
+    maxBytes: number,
+  ): Promise<ArtifactDownload> {
+    const redirect = await this.octokit.rest.actions.downloadArtifact({
+      owner: repo.owner,
+      repo: repo.name,
+      artifact_id: artifactId,
+      archive_format: 'zip',
+      request: { redirect: 'manual' },
+    });
+    const { location } = redirect.headers;
+    if (!location || !URL.canParse(location) || new URL(location).protocol !== 'https:') {
+      throw new Error('GitHub did not answer with an https artifact location');
+    }
+
+    // Plain fetch: the signed URL is on another host and must not get the token.
+    const res = await fetch(location, { signal: AbortSignal.timeout(TIMEOUT) });
+    if (!res.ok) {
+      await res.body?.cancel();
+      // The message leaves the signed URL out.
+      throw Object.assign(new Error(`Artifact download failed with status ${res.status}`), {
+        status: res.status,
+      });
+    }
+    return readCapped(res, maxBytes);
+  }
+
+  async listPullsForBranch(
+    repo: RepoRef,
+    branch: string,
+  ): Promise<{ number: number; head_sha: string }[]> {
+    const res = await withRetry(() =>
+      withTimeout(
+        this.octokit.rest.pulls.list({
+          owner: repo.owner,
+          repo: repo.name,
+          state: 'all',
+          head: `${repo.owner}:${branch}`,
+          per_page: 100,
+        }),
+        TIMEOUT,
+      ),
+    );
+    const fullName = `${repo.owner}/${repo.name}`.toLowerCase();
+    return res.data
+      .filter((pr) => pr.head.repo?.full_name.toLowerCase() === fullName)
+      .map((pr) => ({ number: pr.number, head_sha: pr.head.sha }));
   }
 
   async getIssue(repo: RepoRef, n: number): Promise<IssueMeta> {

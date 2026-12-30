@@ -119,10 +119,73 @@ export interface OpenPrPayload {
   body: string;
 }
 
+/** A single file to write in a commit (path relative to repo root + UTF-8 text). */
+export interface CommitFile {
+  path: string;
+  contents: string;
+}
+
+export interface CommitFilesPayload {
+  /** Branch to create-or-update with the commit (e.g. "devdigest/ci"). */
+  branch: string;
+  /** Base branch to fork from when `branch` does not yet exist (e.g. "main"). */
+  base: string;
+  message: string;
+  files: CommitFile[];
+  /**
+   * Parent of the commit when `branch` already exists: its own head ('branch',
+   * default) or the current head of `base` ('base' — drops what the branch had).
+   */
+  startFrom?: 'branch' | 'base';
+}
+
+/** One `pull_request` run of a workflow (raw GitHub data; the caller verifies its origin). */
+export interface GitHubWorkflowRun {
+  id: number;
+  attempt: number;
+  /** Workflow file path; GitHub may append "@<ref>". */
+  path: string;
+  event: string;
+  status: string;
+  headSha: string;
+  headBranch: string | null;
+  /** "owner/name" of the head repository; null when it was deleted. */
+  headRepo: string | null;
+  /** PRs GitHub links to the run; may be empty for a closed or merged PR. */
+  pullNumbers: number[];
+  createdAt: string;
+}
+
+export interface GitHubWorkflowJob {
+  id: number;
+  runId: number;
+  attempt: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  htmlUrl: string | null;
+  steps: { name: string; conclusion: string | null }[];
+}
+
+export interface GitHubArtifact {
+  id: number;
+  name: string;
+  /** Declared by GitHub; never trusted as the download limit. */
+  sizeBytes: number;
+  expired: boolean;
+}
+
+export type ArtifactDownload =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: 'too_large' | 'gone' };
+
 /** A PR reached from a commit that touched a path (raw transport data; the caller filters). */
 export interface PathPull { number: number; title: string; author: string; merged_at: string | null }
 export interface PathPulls { path: string; pulls: PathPull[] }
 
+/** A refused request rejects with an error that has GitHub's HTTP `status` (number). */
 export interface GitHubClient {
   listPullRequests(repo: RepoRef): Promise<PrMeta[]>;
   getPullRequest(repo: RepoRef, n: number): Promise<PrDetail>;
@@ -136,6 +199,34 @@ export interface GitHubClient {
     input: CreateReviewCommentInput,
   ): Promise<PrReviewComment>;
   openPullRequest(repo: RepoRef, payload: OpenPrPayload): Promise<{ url: string }>;
+  /** Commit `files` onto `branch` as one atomic commit (see `startFrom`). */
+  commitFiles(repo: RepoRef, payload: CommitFilesPayload): Promise<{ branch: string }>;
+  /** The open PR whose head is `branch`, if any (so re-publish reuses it). */
+  findOpenPr(repo: RepoRef, branch: string): Promise<{ url: string } | null>;
+  /** The repository's default branch as GitHub reports it now. */
+  getDefaultBranch(repo: RepoRef): Promise<string>;
+  /** A file's text at `ref`; null only when GitHub answers 404. */
+  getFileText(repo: RepoRef, path: string, ref: string): Promise<string | null>;
+  /** `pull_request` runs of one workflow file, newest first; [] when the workflow does not exist. */
+  listWorkflowRuns(
+    repo: RepoRef,
+    workflowFile: string,
+    opts: { page: number; perPage: number },
+  ): Promise<GitHubWorkflowRun[]>;
+  /** Jobs of all attempts of a run. */
+  listWorkflowJobs(repo: RepoRef, runId: number): Promise<GitHubWorkflowJob[]>;
+  listRunArtifacts(repo: RepoRef, runId: number): Promise<GitHubArtifact[]>;
+  /** Download an artifact zip; the bytes are counted while streaming, up to `maxBytes`. */
+  downloadArtifact(
+    repo: RepoRef,
+    artifactId: number,
+    opts: { maxBytes: number },
+  ): Promise<ArtifactDownload>;
+  /** PRs in any state whose head is `branch` of the same repository. */
+  listPullsForBranch(
+    repo: RepoRef,
+    branch: string,
+  ): Promise<{ number: number; head_sha: string }[]>;
   getIssue(repo: RepoRef, n: number): Promise<IssueMeta>;
   /** GET /user — for "posting as @user". */
   currentLogin(): Promise<string>;

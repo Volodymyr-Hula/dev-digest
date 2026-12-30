@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { z } from 'zod';
 import { homedir } from 'node:os';
 import { join, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Central, zod-validated environment config. Loaded once at startup.
@@ -36,6 +37,8 @@ const EnvSchema = z.object({
   API_ALLOWED_HOSTS: z.string().optional(),
   WEB_PORT: z.coerce.number().int().default(13000),
   DEVDIGEST_CLONE_DIR: z.string().optional(),
+  // Export to CI: the built runner that is committed to target repositories.
+  AGENT_RUNNER_DIST: z.string().optional(),
   // Project context (SPEC-01): `;`-separated repo-relative globs of Markdown
   // docs that agents and skills may attach. Unset/empty → DEFAULT_PROJECT_DOC_GLOBS.
   // `;` (not `,`) because the default glob itself contains `{a,b}` alternation.
@@ -70,6 +73,8 @@ export type AppConfig = {
   rateLimitMax: number;
   /** Absolute path where repos are cloned (~/.devdigest/workspace by default). */
   cloneDir: string;
+  /** Absolute path of the built `agent-runner/dist` (AGENT_RUNNER_DIST). */
+  agentRunnerDist: string;
   /** Absolute path to the writable secrets store (BYO keys from the UI). */
   secretsPath: string;
   nodeEnv: 'development' | 'test' | 'production';
@@ -133,6 +138,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webPort: parsed.WEB_PORT,
     rateLimitMax: parsed.RATE_LIMIT_MAX,
     cloneDir,
+    // From this file, not from cwd: the API may be started from anywhere.
+    agentRunnerDist: parsed.AGENT_RUNNER_DIST
+      ? resolve(parsed.AGENT_RUNNER_DIST)
+      : fileURLToPath(new URL('../../../agent-runner/dist', import.meta.url)),
     secretsPath: join(homedir(), '.devdigest', 'secrets.json'),
     nodeEnv: parsed.NODE_ENV,
     logLevel: parsed.LOG_LEVEL ?? (parsed.NODE_ENV === 'test' ? 'silent' : 'info'),

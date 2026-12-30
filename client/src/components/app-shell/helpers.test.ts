@@ -89,5 +89,15 @@ describe("sidebar entry for Multi-Agent Review (AC-012)", () => {
     expect(activeKeyFor("/repos/r1/multi-agent/run-1")).toBe(item.key);
     expect(activeKeyFor("/repos/r1/pulls/12")).not.toBe(item.key);
     expect(activeKeyFor("/agents")).not.toBe(item.key);
+describe("sidebar entry for CI Runs", () => {
+  it("is a \"CI Runs\" item that opens /ci-runs without a repository and is marked active there (AC-080)", () => {
+    const item = NAV.flatMap((g) => g.items).find((i) => i.label === "CI Runs");
+
+    // The sidebar has the item.
+    expect(item).toBeDefined();
+    // It opens the CI Runs page, with or without an active repository.
+    expect(resolveHref(item!.href, null)).toBe("/ci-runs");
+    // On that page the matcher marks the same item.
+    expect(activeKeyFor("/ci-runs")).toBe(item!.key);
   });
 });

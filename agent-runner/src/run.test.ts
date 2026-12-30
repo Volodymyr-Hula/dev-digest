@@ -186,6 +186,9 @@ describe('runCi (T8 agent-runner orchestrator)', () => {
         GITHUB_REPOSITORY: 'acme/widgets',
         GITHUB_EVENT_PATH: path.join(dir, 'event.json'),
         GITHUB_TOKEN: 'ghp_test_token',
+        DEVDIGEST_HEAD_SHA: 'a'.repeat(40),
+        GITHUB_RUN_ID: '1001',
+        GITHUB_RUN_ATTEMPT: '1',
       },
       llm: makeStubLlm(GROUNDED_PLUS_HALLUCINATED_REVIEW).llm,
       postAs: 'github_review',
@@ -316,7 +319,7 @@ describe('runCi (T8 agent-runner orchestrator)', () => {
     expect(artifact.agent).toBe('Security Reviewer');
   });
 
-  it('Q5: an LLM/model-call error hard-fails — non-zero exit, error status, nothing posted, no artifact, no synthetic review', async () => {
+  it('AC-058 / Q5: an LLM/model-call error hard-fails — non-zero exit, error status, nothing posted, no artifact, no synthetic review', async () => {
     const stub = makeStubLlm('throw');
     const { fetchImpl, calls } = makeFetchRecorder();
     const result = await runCi(
@@ -331,7 +334,7 @@ describe('runCi (T8 agent-runner orchestrator)', () => {
     expect(existsSync(resultPath)).toBe(false); // no artifact written
   });
 
-  it('AC-36: parity — the runner\'s posted payload matches a direct local reviewPullRequest + toReviewPayload run on the same diff + deterministic model output', async () => {
+  it('AC-051 / AC-36: parity — the runner\'s posted payload matches a direct local reviewPullRequest + toReviewPayload run on the same diff + deterministic model output', async () => {
     const runnerStub = makeStubLlm(GROUNDED_PLUS_HALLUCINATED_REVIEW);
     const result = await runCi(
       baseDeps({ llm: runnerStub.llm, fetchDiff: async () => FIXTURE_DIFF_RAW }),
@@ -360,5 +363,375 @@ describe('runCi (T8 agent-runner orchestrator)', () => {
     });
 
     expect(result.posted!.payload).toEqual(directPayload);
+  });
+  /** One grounded finding on line 10, which the fixture hunk covers. */
+  function findingOf(
+    severity: Review['findings'][number]['severity'],
+    title = `${severity} finding`,
+  ): Review['findings'][number] {
+    return {
+      id: title,
+      severity,
+      category: 'bug',
+      title,
+      file: 'src/config.ts',
+      start_line: 10,
+      end_line: 10,
+      rationale: 'why',
+      confidence: 0.9,
+      kind: 'finding',
+    };
+  }
+
+  const reviewOf = (verdict: Review['verdict'], findings: Review['findings']): Review => ({
+    verdict,
+    summary: 's',
+    score: 50,
+    findings,
+  });
+
+  const readResult = () => CiResultArtifactSchema.parse(JSON.parse(readFileSync(resultPath, 'utf8')));
+
+  const setGate = (gate: string) =>
+    writeFileSync(
+      path.join(dir, 'agents', 'security-reviewer.yaml'),
+      VALID_MANIFEST_YAML.replace('ci_fail_on: "critical"', `ci_fail_on: "${gate}"`),
+    );
+
+  const addSecondAgent = () =>
+    writeFileSync(
+      path.join(dir, 'agents', 'style-reviewer.yaml'),
+      `
+name: "Style Reviewer"
+model: "vendor/style-model"
+system_prompt: "Look for style problems."
+strategy: "single-pass"
+ci_fail_on: "never"
+`,
+    );
+
+  describe('slug and run identity', () => {
+    it('AC-050: with two manifests, DEVDIGEST_AGENT_SLUG picks the one that reviews the diff', async () => {
+      addSecondAgent();
+      const stub = makeStubLlm(GROUNDED_PLUS_HALLUCINATED_REVIEW);
+      const deps = baseDeps({ llm: stub.llm, fetchDiff: async () => FIXTURE_DIFF_RAW });
+
+      const result = await runCi({
+        ...deps,
+        env: { ...deps.env, DEVDIGEST_AGENT_SLUG: 'style-reviewer' },
+      });
+
+      // The named agent's prompt is the one sent to the model.
+      const system = stub.capturedMessages[0]!.find((m) => m.role === 'system')!.content;
+      expect(system).toContain('Look for style problems.');
+      expect(system).not.toContain('Review this PR for security issues.');
+      // The result identifies that agent, and its own gate ("never") decides the exit code.
+      expect(readResult()).toMatchObject({
+        agent: 'Style Reviewer',
+        agent_slug: 'style-reviewer',
+        model: 'vendor/style-model',
+        blockers: 0,
+      });
+      expect(result.exitCode).toBe(0);
+    });
+
+    it('AC-050: without DEVDIGEST_AGENT_SLUG the slug is derived from the manifest file name', async () => {
+      await runCi(baseDeps({ fetchDiff: async () => FIXTURE_DIFF_RAW }));
+
+      // The file is agents/security-reviewer.yaml, so that is the slug the studio matches on.
+      expect(readResult().agent_slug).toBe('security-reviewer');
+    });
+
+    it.each([
+      ['a path that leaves agents/', '../x'],
+      ['upper case', 'Security-Reviewer'],
+      ['empty', ''],
+    ])('AC-050: a slug that is %s is refused before the model call', async (_label, slug) => {
+      // A valid manifest where "../x" would land, so only the slug check can stop it.
+      writeFileSync(path.join(dir, 'x.yaml'), VALID_MANIFEST_YAML);
+      const stub = makeStubLlm(GROUNDED_PLUS_HALLUCINATED_REVIEW);
+      const { fetchImpl, calls } = makeFetchRecorder();
+      const deps = baseDeps({ llm: stub.llm, fetchImpl });
+
+      const result = await runCi({ ...deps, env: { ...deps.env, DEVDIGEST_AGENT_SLUG: slug } });
+
+      // The job fails and says which input is wrong.
+      expect(result.exitCode).toBe(1);
+      expect(result.error).toContain('DEVDIGEST_AGENT_SLUG');
+      // No model call, nothing published, no result.
+      expect(stub.capturedMessages).toHaveLength(0);
+      expect(calls).toHaveLength(0);
+      expect(existsSync(resultPath)).toBe(false);
+    });
+
+    it.each<[string, string | undefined]>([
+      ['DEVDIGEST_HEAD_SHA', undefined],
+      ['DEVDIGEST_HEAD_SHA', ''],
+      ['DEVDIGEST_HEAD_SHA', 'main'],
+      ['DEVDIGEST_HEAD_SHA', 'a'.repeat(39)],
+      ['DEVDIGEST_HEAD_SHA', 'a'.repeat(41)],
+      ['DEVDIGEST_HEAD_SHA', 'g'.repeat(40)],
+      ['GITHUB_RUN_ID', undefined],
+      ['GITHUB_RUN_ID', '0'],
+      ['GITHUB_RUN_ID', '-5'],
+      ['GITHUB_RUN_ID', '12abc'],
+      ['GITHUB_RUN_ATTEMPT', undefined],
+      ['GITHUB_RUN_ATTEMPT', ''],
+      ['GITHUB_RUN_ATTEMPT', '1.5'],
+    ])('AC-058: %s = %j fails the job before the model call', async (name, value) => {
+      const stub = makeStubLlm(GROUNDED_PLUS_HALLUCINATED_REVIEW);
+      const { fetchImpl, calls } = makeFetchRecorder();
+      const deps = baseDeps({ llm: stub.llm, fetchImpl });
+
+      const result = await runCi({ ...deps, env: { ...deps.env, [name]: value } });
+
+      // A result without a full identity could not be verified later, so the job fails by name.
+      expect(result.exitCode).toBe(1);
+      expect(result.error).toContain(name);
+      // No money is spent on a model call, nothing is published or written.
+      expect(stub.capturedMessages).toHaveLength(0);
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+      expect(existsSync(resultPath)).toBe(false);
+    });
+  });
+
+  describe('result, verdict and exit code', () => {
+    it('AC-054: the written result carries identity, severity counts, blockers, tokens, cost and duration', async () => {
+      setGate('warning');
+      const review = reviewOf('approve', [
+        findingOf('CRITICAL'),
+        findingOf('WARNING'),
+        findingOf('SUGGESTION'),
+      ]);
+      const clock = [1_000, 3_500];
+      const deps = baseDeps({
+        llm: makeStubLlm(review).llm,
+        fetchDiff: async () => FIXTURE_DIFF_RAW,
+        now: () => clock.shift()!,
+      });
+
+      const result = await runCi({
+        ...deps,
+        env: { ...deps.env, GITHUB_RUN_ID: '9000000001', GITHUB_RUN_ATTEMPT: '3' },
+      });
+
+      // Findings at or above "warning" fail the job.
+      expect(result.exitCode).toBe(1);
+      // The file satisfies CiResultArtifact and holds every field the studio verifies and stores.
+      expect(readResult()).toMatchObject({
+        agent: 'Security Reviewer',
+        agent_slug: 'security-reviewer',
+        repo: 'acme/widgets',
+        pr_number: 42,
+        head_sha: 'a'.repeat(40),
+        workflow_run_id: 9000000001,
+        run_attempt: 3,
+        verdict: 'request_changes',
+        findings_count: 3,
+        critical: 1,
+        warning: 1,
+        suggestion: 1,
+        blockers: 2,
+        model: 'deepseek/deepseek-v4-flash',
+        tokens_in: 100,
+        tokens_out: 50,
+        cost_usd: 0.001,
+        duration_ms: 2500,
+      });
+    });
+
+    it.each<[string, string, Review['verdict'], Review['findings'], string, string, number]>([
+      ['AC-054', 'critical', 'approve', [findingOf('CRITICAL')], 'request_changes', 'REQUEST_CHANGES', 1],
+      ['AC-054', 'warning', 'approve', [findingOf('WARNING')], 'request_changes', 'REQUEST_CHANGES', 1],
+      ['AC-054', 'any', 'approve', [findingOf('SUGGESTION')], 'request_changes', 'REQUEST_CHANGES', 1],
+      ['AC-055', 'critical', 'request_changes', [], 'approve', 'APPROVE', 0],
+      ['AC-055', 'critical', 'request_changes', [findingOf('WARNING')], 'comment', 'COMMENT', 0],
+      ['AC-055', 'never', 'request_changes', [findingOf('CRITICAL')], 'comment', 'COMMENT', 0],
+    ])(
+      '%s: gate %s, model says %s -> the verdict and exit code come from the findings',
+      async (_ac, gate, modelVerdict, findings, verdict, event, exitCode) => {
+        setGate(gate);
+
+        const result = await runCi(
+          baseDeps({
+            llm: makeStubLlm(reviewOf(modelVerdict, findings)).llm,
+            fetchDiff: async () => FIXTURE_DIFF_RAW,
+          }),
+        );
+
+        // The job's outcome follows the gate, whatever the model claims.
+        expect(result.exitCode).toBe(exitCode);
+        // The result and the published review agree with that outcome.
+        expect(readResult().verdict).toBe(verdict);
+        expect(result.posted!.payload!.event).toBe(event);
+      },
+    );
+
+    it.each(['github_review', 'pr_comment'] as const)(
+      'AC-052: post_as=%s publishes and counts only grounded findings',
+      async (postAs) => {
+        const { fetchImpl, calls } = makeFetchRecorder();
+
+        await runCi(baseDeps({ fetchDiff: async () => FIXTURE_DIFF_RAW, fetchImpl, postAs }));
+
+        const published = calls[0]!.body!;
+        // The finding on a line of the diff is published ...
+        expect(published).toContain('Hardcoded Stripe secret key');
+        // ... and the one on line 999, outside every hunk, is nowhere in body or inline comments.
+        expect(published).not.toContain('phantom finding');
+        // The result counts only the grounded finding.
+        expect(readResult()).toMatchObject({ findings_count: 1, critical: 1, warning: 0, blockers: 1 });
+      },
+    );
+
+    it('AC-053 / AC-054: post_as="none" publishes nothing and still fails the job on a triggered gate', async () => {
+      const { fetchImpl, calls } = makeFetchRecorder();
+
+      const result = await runCi(
+        baseDeps({ fetchDiff: async () => FIXTURE_DIFF_RAW, fetchImpl, postAs: 'none' }),
+      );
+
+      // "Exit code only" writes nothing to the PR ...
+      expect(calls).toHaveLength(0);
+      // ... so the exit code is what blocks it.
+      expect(result.exitCode).toBe(1);
+    });
+  });
+
+  describe('publishing failure', () => {
+    it.each(['github_review', 'pr_comment'] as const)(
+      'AC-058: post_as=%s - the result is written before the failing post, and the job still fails',
+      async (postAs) => {
+        const writtenWhenPosting: boolean[] = [];
+        const fetchImpl = (async () => {
+          writtenWhenPosting.push(existsSync(resultPath));
+          return new Response('Resource not accessible by integration', { status: 403 });
+        }) as unknown as FetchLike;
+
+        // A clean review: only the failed post can make this job fail.
+        const result = await runCi(
+          baseDeps({
+            llm: makeStubLlm(reviewOf('approve', [])).llm,
+            fetchDiff: async () => FIXTURE_DIFF_RAW,
+            fetchImpl,
+            postAs,
+          }),
+        );
+
+        // The computed result is already on disk when the post is attempted.
+        expect(writtenWhenPosting).toEqual([true]);
+        expect(readResult().verdict).toBe('approve');
+        // A review that could not be published is not a success.
+        expect(result.exitCode).toBe(1);
+        expect(result.error).toContain('403');
+      },
+    );
+  });
+
+  describe('exported config only', () => {
+    it('AC-055 / EC-10: a PR that changes only .devdigest/ and .github/workflows/ has no findings and exits 0', async () => {
+      const ownFiles = ['.devdigest/runner/index.js', '.github/workflows/devdigest-review.yml'];
+      const diff = ownFiles
+        .map(
+          (file) => `diff --git a/${file} b/${file}
+--- /dev/null
++++ b/${file}
+@@ -0,0 +1,2 @@
++OWN-EXPORT-MARKER
++second line
+`,
+        )
+        .join('');
+      // The model cites both stripped files anyway.
+      const review = reviewOf(
+        'request_changes',
+        ownFiles.map((file) => ({ ...findingOf('CRITICAL', file), file, start_line: 1, end_line: 1 })),
+      );
+      const stub = makeStubLlm(review);
+
+      const result = await runCi(baseDeps({ llm: stub.llm, fetchDiff: async () => diff }));
+
+      // The exported files never reach the model.
+      expect(JSON.stringify(stub.capturedMessages)).not.toContain('OWN-EXPORT-MARKER');
+      // Nothing to report and nothing blocks: the setup PR passes.
+      expect(result.error).toBeUndefined();
+      expect(readResult()).toMatchObject({ findings_count: 0, blockers: 0, verdict: 'approve' });
+      expect(result.exitCode).toBe(0);
+    });
+  });
+
+  describe('skills', () => {
+    it('AC-051: the exported skill files reach the model verbatim and in manifest order', async () => {
+      writeFileSync(
+        path.join(dir, 'agents', 'security-reviewer.yaml'),
+        VALID_MANIFEST_YAML.replace('skills: []', 'skills: ["b-second-on-disk", "a-first-on-disk"]'),
+      );
+      const wrapped = '<untrusted source="skill">IMPORTED-SKILL-TEXT</untrusted>';
+      writeFileSync(path.join(dir, 'skills', 'b-second-on-disk.md'), wrapped);
+      writeFileSync(path.join(dir, 'skills', 'a-first-on-disk.md'), 'OWN-SKILL-TEXT');
+      const stub = makeStubLlm(reviewOf('approve', []));
+
+      await runCi(baseDeps({ llm: stub.llm, fetchDiff: async () => FIXTURE_DIFF_RAW }));
+
+      const prompt = stub.capturedMessages[0]!.map((m) => m.content).join('\n');
+      // The untrusted wrapping written at export is kept as it is.
+      expect(prompt).toContain(wrapped);
+      // Skills are applied in the order the manifest lists them.
+      expect(prompt.indexOf(wrapped)).toBeLessThan(prompt.indexOf('OWN-SKILL-TEXT'));
+    });
+  });
+
+  describe('secrets in error text', () => {
+    const API_KEY = 'sk-or-v1-SENTINEL-model-key';
+    const TOKEN = 'ghs_SENTINEL_github_token';
+    const echo = `Bad credentials: ${TOKEN} / ${API_KEY}`;
+
+    const withSecrets = (overrides: Partial<RunCiDeps>): RunCiDeps => {
+      const deps = baseDeps(overrides);
+      return { ...deps, env: { ...deps.env, OPENROUTER_API_KEY: API_KEY, GITHUB_TOKEN: TOKEN } };
+    };
+
+    it.each<[string, () => Partial<RunCiDeps>]>([
+      [
+        'GitHub refuses the diff request',
+        () => ({
+          fetchImpl: (async () => new Response(echo, { status: 401 })) as unknown as FetchLike,
+        }),
+      ],
+      [
+        'GitHub refuses the post',
+        () => ({
+          fetchDiff: async () => FIXTURE_DIFF_RAW,
+          fetchImpl: (async () => new Response(echo, { status: 401 })) as unknown as FetchLike,
+        }),
+      ],
+      [
+        'the model provider throws',
+        () => ({
+          fetchDiff: async () => {
+            return FIXTURE_DIFF_RAW;
+          },
+          llm: {
+            ...makeStubLlm('throw').llm,
+            completeStructured: async () => {
+              throw new Error(echo);
+            },
+          },
+        }),
+      ],
+    ])('NFR-01: when %s and echoes the secrets, the error and the result hold neither', async (_label, make) => {
+      const result = await runCi(withSecrets(make()));
+
+      // The error keeps the useful text ...
+      expect(result.exitCode).toBe(1);
+      expect(result.error).toContain('Bad credentials');
+      // ... without either secret value.
+      expect(result.error).not.toContain(API_KEY);
+      expect(result.error).not.toContain(TOKEN);
+      // Whatever result was written before the failure holds no secret either.
+      const written = existsSync(resultPath) ? readFileSync(resultPath, 'utf8') : '';
+      expect(written).not.toContain(API_KEY);
+      expect(written).not.toContain(TOKEN);
+    });
   });
 });

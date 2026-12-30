@@ -33,6 +33,8 @@ export async function activeRunsForPull(
         eq(t.agentRuns.prId, prId),
         eq(t.agentRuns.kind, 'review'),
         inArray(t.agentRuns.status, ACTIVE_STATUSES),
+        eq(t.agentRuns.status, 'running'),
+        eq(t.agentRuns.source, 'local'),
       ),
     );
   return rows.map((r) => ({
@@ -58,6 +60,7 @@ export async function listRunsForPull(
         eq(t.agentRuns.workspaceId, workspaceId),
         eq(t.agentRuns.prId, prId),
         eq(t.agentRuns.kind, 'review'),
+        eq(t.agentRuns.source, 'local'),
       ),
     )
     // Runs of one request share `ran_at`: the id keeps their order stable between polls.
