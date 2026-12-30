@@ -63,6 +63,9 @@ flowchart TB
     conventions["conventions<br/>/repos/:id/conventions(/scan|/attach) · /conventions/:id"]
     projectContext["project-context<br/>/repos/:id/project-docs(/content) · /project-docs/usage · /agents/:id/context · /skills/:id/context"]
   end
+  subgraph Ci["Export to CI"]
+    ci["ci<br/>/agents/:id/(ci/preview|export-ci|ci-installations)<br/>/ci-runs(/sync)"]
+  end
   subgraph Evals["Agent evals"]
     evals["evals<br/>/findings/:id/eval-case · /agents/:id/(eval-cases|eval-runs|eval-dashboard)<br/>/eval-cases/:id(/confirm|/run) · /eval-runs/(:id|compare|:id/cancel) · /eval-dashboard"]
   end
@@ -77,6 +80,8 @@ flowchart TB
 ```
 
 PR Brief (`modules/brief`): `GET /pulls/:id/brief` returns `{ brief, stale }` and never calls a model; `POST /pulls/:id/brief` (no body, 10/min) makes one structured call with the `risk_brief` feature model, stores the brief in `pr_brief` and records an `agent_runs` row with `kind='brief'` and `attempts` (migration 0018). Errors: 404 `not_found`, 500 `config_error`, 502 `external_service_error`, 504 `brief_timeout`. Details: [docs/architecture.md](docs/architecture.md#pr-brief).
+
+Export to CI (`modules/ci`): an agent, its skills, the built `agent-runner` and a generated workflow reach a target repository as a setup PR from `devdigest/ci` or as a zip. Results are pulled: `POST /ci-runs/sync` reads workflow runs and artifacts from GitHub and stores a result only when it matches GitHub's own data; no route accepts a result. Details: [specs/ci.md](specs/ci.md), user guide: [../docs/export-to-ci.md](../docs/export-to-ci.md).
 
 Agent evals (`modules/evals`): cases are frozen diffs with one expectation (from an accepted or dismissed finding, or hand-written). `POST /agents/:id/eval-runs` `{trials: 1–5}` freezes the active cases and the agent configuration into an `eval_runs` row, answers at once and runs the executions in the background (3 at a time, one set run per agent). Scoring is code only: recall, precision, citation accuracy. A boot reaper fails runs left running. Details: [specs/agent-evals.md](specs/agent-evals.md), [docs/architecture.md](docs/architecture.md).
 
@@ -93,6 +98,7 @@ Agent evals (`modules/evals`): cases are frozen diffs with one expectation (from
 | `EMBEDDINGS_ENABLED` | `false` | memory/RAG embeddings (OpenAI); off → **zero** OpenAI calls |
 | `REPO_INTEL_ENABLED` | `true` | repo skeleton + callers in the prompt; `false` → ripgrep-only |
 | `PROJECT_DOCS_GLOBS` | `**/{specs,docs,insights}/**/*.md` | `;`-separated repo-relative globs of Markdown docs agents/skills may attach (project context). Supported: `**`, `*`, `?`, one level of `{a,b}`; anything else is literal. Absolute or `..` globs fail boot. Limits: 1000 listed docs, 50 attached per agent/skill, 8000 tokens per doc, 20000 per prompt (repeated per map-reduce chunk) |
+| `AGENT_RUNNER_DIST` | `../agent-runner/dist` (from the source file, not cwd) | The built runner an export commits. Missing `index.js` → preview and export answer 503 `runner_not_built` |
 | `DEVDIGEST_CLONE_DIR` | `./clones` | imported-repo checkouts (git-ignored) |
 | `LOG_LEVEL` | `info` (`silent` in test) | pino level |
 | `RATE_LIMIT_MAX` | `120` | global requests per minute per IP; `scripts/e2e.sh` raises it to 10000 (`E2E_RATE_LIMIT_MAX`) |

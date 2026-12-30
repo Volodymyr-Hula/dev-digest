@@ -1,0 +1,71 @@
+# agent-runner suite — the CI runner (@devdigest/agent-runner) that "Export to CI"
+# commits into a target repository. Tests are hermetic (the LLM is stubbed); the
+# smoke step runs the built bundle the way the exported workflow does.
+#
+# reviewer-core/** and server/src/vendor/shared/** are in the path filter because
+# the runner bundles both as raw source. Their bare imports (`zod`, `openai`)
+# resolve from their own package, so reviewer-core (npm) and server (pnpm) deps
+# are installed before agent-runner's (pnpm).
+name: agent-runner
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'agent-runner/**'
+      - 'reviewer-core/**'
+      - 'server/src/vendor/shared/**'
+      - '.github/workflows/agent-runner.yml'
+  pull_request:
+    paths:
+      - 'agent-runner/**'
+      - 'reviewer-core/**'
+      - 'server/src/vendor/shared/**'
+      - '.github/workflows/agent-runner.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-runner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent-runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            agent-runner/pnpm-lock.yaml
+            server/pnpm-lock.yaml
+
+      - name: Install reviewer-core deps
+        working-directory: reviewer-core
+        run: npm ci
+
+      - name: Install server deps
+        working-directory: server
+        run: pnpm install --frozen-lockfile
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm typecheck
+
+      - run: pnpm test
+
+      - run: pnpm build
+
+      - run: pnpm smoke

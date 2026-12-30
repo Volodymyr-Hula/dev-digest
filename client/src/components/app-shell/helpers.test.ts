@@ -69,3 +69,16 @@ describe("sidebar entry for Project Context", () => {
     expect(activeKeyFor(href)).toBe(item.key);
   });
 });
+
+describe("sidebar entry for CI Runs", () => {
+  it("is a \"CI Runs\" item that opens /ci-runs without a repository and is marked active there (AC-080)", () => {
+    const item = NAV.flatMap((g) => g.items).find((i) => i.label === "CI Runs");
+
+    // The sidebar has the item.
+    expect(item).toBeDefined();
+    // It opens the CI Runs page, with or without an active repository.
+    expect(resolveHref(item!.href, null)).toBe("/ci-runs");
+    // On that page the matcher marks the same item.
+    expect(activeKeyFor("/ci-runs")).toBe(item!.key);
+  });
+});

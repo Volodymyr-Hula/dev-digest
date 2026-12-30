@@ -1,0 +1,58 @@
+import type { CSSProperties } from "react";
+
+const file: CSSProperties = {
+  display: "flex",
+  alignItems: "flex-start",
+  gap: 8,
+  width: "100%",
+  padding: "7px 10px",
+  border: "none",
+  borderRadius: 6,
+  background: "transparent",
+  color: "var(--text-secondary)",
+  fontSize: 12.5,
+  textAlign: "left",
+  cursor: "pointer",
+};
+
+export const s = {
+  wrap: { display: "flex", flexDirection: "column", gap: 12 } satisfies CSSProperties,
+  loading: { display: "flex", flexDirection: "column", gap: 10, fontSize: 13 } satisfies CSSProperties,
+  warning: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    padding: "10px 12px",
+    borderRadius: 8,
+    border: "1px solid var(--border-strong)",
+    fontSize: 13,
+    color: "var(--text-primary)",
+  } satisfies CSSProperties,
+  note: { fontSize: 13, color: "var(--text-muted)" } satisfies CSSProperties,
+  panes: {
+    display: "flex",
+    height: 400,
+    border: "1px solid var(--border)",
+    borderRadius: 10,
+    overflow: "hidden",
+  } satisfies CSSProperties,
+  list: { width: 280, flexShrink: 0, overflow: "auto", padding: 10, borderRight: "1px solid var(--border)" } satisfies CSSProperties,
+  listTitle: { fontSize: 11, fontWeight: 700, color: "var(--text-muted)", padding: "4px 10px 8px" } satisfies CSSProperties,
+  file,
+  fileActive: { ...file, background: "var(--accent-bg)", color: "var(--accent-text)" } satisfies CSSProperties,
+  path: { minWidth: 0, overflowWrap: "anywhere" } satisfies CSSProperties,
+  content: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "auto" } satisfies CSSProperties,
+  contentHead: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    padding: "10px 14px",
+    borderBottom: "1px solid var(--border)",
+    fontSize: 13,
+  } satisfies CSSProperties,
+  fileNote: { padding: "10px 14px", fontSize: 13, color: "var(--text-muted)" } satisfies CSSProperties,
+  editor: { padding: 10 } satisfies CSSProperties,
+  pre: { margin: 0, padding: 14, fontSize: 12.5, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" } satisfies CSSProperties,
+  problem: { fontSize: 13, color: "var(--crit)", whiteSpace: "pre-wrap" } satisfies CSSProperties,
+} as const;

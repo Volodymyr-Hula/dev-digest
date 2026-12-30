@@ -24,6 +24,8 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Tool & Library Notes
 <!-- dependency quirks, version-specific behaviour, CLI gotchas -->
+- **Don't use `EmptyState`'s `cta` for navigation** — it is always a `<button>` with a Plus icon; put a `Link` into `body` instead. Evidence: `src/vendor/ui/primitives/EmptyState.tsx`; `src/app/ci-runs/_components/CiRunsView/CiRunsView.tsx`. (2026-12-24)
+- **Use RTL's `waitFor`, not `vi.waitFor`, in component tests, and guard `localStorage`** — `vi.waitFor` is not wrapped in `act` (`An update to CiRunsView inside a test was not wrapped in act(...)`); on Node 26 `localStorage` is undefined in vitest (`Cannot read properties of undefined (reading 'clear')`). (2026-12-24)
 - **Filter vitest by component name, not by a path with `[id]`** — brackets in a path filter match nothing (0 files run, no useful error); `pnpm exec vitest run CompareModal` works. (2026-12-13)
 - **Don't use the `@devdigest/ui` `Sparkline` for a 0..1 metric** — it scales to the series' own min..max and divides by zero for one point; use `RecallSparkline` (fixed scale). Evidence: `src/vendor/ui/charts/Sparkline.tsx:18-22`; `src/app/eval/_components/AgentEvalTable/_components/RecallSparkline/`. (2026-12-13)
 - **Give the body of a `Modal`/`FocusModal` its own padding (`18px 24px`)** — `Modal` pads only its header and footer, so unpadded content touches the frame; jsdom tests can't see it. Evidence: `src/vendor/ui/kit/Modal.tsx`; `CompareModal/styles.ts` before the fix. (2026-12-13)
@@ -45,6 +47,7 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-24 — Export to CI (wizard, CI tab, CI Runs) → EmptyState cta, waitFor / localStorage in tests.
 - 2026-12-13 — Project Context page (SPEC-01 US-07) → dead starter context hooks.
 - 2026-12-13 — agent evals UI (SPEC-04 implementation) → Modal padding, Sparkline scale, bracket filters, shared-component climbs, nested modal order.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → LineChart axis and null handling.

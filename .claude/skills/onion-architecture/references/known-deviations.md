@@ -8,7 +8,7 @@ Snapshot: 2026-11-23. The SKILL.md section 7 greps should return only these.
 
 | File | What | Target |
 |---|---|---|
-| `modules/pulls/routes.ts` | Routes-only module: Drizzle queries (`container.db`, `drizzle-orm`, `db/schema`) and `container.github()` in handlers (`:28-47` sync, `:80-160` list, `:195-260` detail, `:292-340` comments) | `pulls/repository.ts` + `pulls/service.ts` |
+| `modules/pulls/routes.ts` | Drizzle queries (`container.db`, `drizzle-orm`, `db/schema`) and `container.github()` in handlers (`:28-47` sync, `:80-145` list without the PR cost query, which is in `pulls/repository.ts`, `:195-260` detail, `:292-340` comments) | `pulls/repository.ts` + `pulls/service.ts` |
 | `modules/polling/routes.ts` | Routes-only: `container.db` + `container.github()` in the handler | `polling/service.ts` (+ repository or reuse `pulls` repo through a Container getter) |
 | `modules/settings/routes.ts` | Routes-only: `container.db` reads/writes; Test-connection handler calls `secrets`, `github()`, `githubWithToken`, `llm()`, `llmWithKey`, `invalidateSecretCaches` (`:79-102`) | `settings/service.ts`. Keep the S11 order: verify the candidate key, then persist |
 | `modules/workspace/routes.ts` | Routes-only, read-only: `container.db` query in the handler | `workspace/service.ts` + repository |
