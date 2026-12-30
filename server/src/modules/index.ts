@@ -16,6 +16,7 @@ import projectContext from './project-context/routes.js';
 import onboarding from './onboarding/routes.js';
 import brief from './brief/routes.js';
 import evals from './evals/routes.js';
+import multiAgent from './multi-agent/routes.js';
 import ci from './ci/routes.js';
 
 /**
@@ -49,5 +50,6 @@ export const modules: Record<string, FastifyPluginAsync> = {
   onboarding,
   brief,
   evals,
+  multiAgent,
   ci,
 };

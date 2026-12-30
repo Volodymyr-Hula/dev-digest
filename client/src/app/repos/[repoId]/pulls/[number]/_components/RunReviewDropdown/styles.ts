@@ -1,6 +1,76 @@
 import type { CSSProperties } from "react";
+import { LIST_MAX_HEIGHT, POPOVER_WIDTH } from "./constants";
 
-/** Co-located styles for RunReviewDropdown. This component renders only library
-   primitives (Button/Dropdown) and has no inline styles; the map is kept for
-   convention parity and future use. */
-export const s = {} satisfies Record<string, CSSProperties>;
+/** Co-located styles for RunReviewDropdown. */
+export const s = {
+  root: { position: "relative", display: "inline-block" },
+  dimmed: { opacity: 0.6 },
+  popover: {
+    position: "absolute",
+    top: "calc(100% + 6px)",
+    right: 0,
+    width: POPOVER_WIDTH,
+    padding: 6,
+    background: "var(--bg-elevated)",
+    border: "1px solid var(--border-strong)",
+    borderRadius: 9,
+    boxShadow: "var(--shadow-modal)",
+    zIndex: 40,
+    animation: "ddpop .12s ease",
+  },
+  warning: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 8,
+    padding: "8px 10px",
+    fontSize: 12.5,
+    color: "var(--text-secondary)",
+    borderBottom: "1px solid var(--border)",
+  },
+  warningIcon: { color: "var(--warn)", flexShrink: 0, marginTop: 2 },
+  head: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 10px" },
+  title: {
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: "0.06em",
+    textTransform: "uppercase",
+    color: "var(--text-muted)",
+  },
+  clear: {
+    border: "none",
+    background: "transparent",
+    padding: 0,
+    fontSize: 12,
+    fontWeight: 600,
+    color: "var(--accent)",
+    cursor: "pointer",
+  },
+  note: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    padding: "8px 10px",
+    fontSize: 13,
+    color: "var(--text-secondary)",
+  },
+  link: { color: "var(--accent)", fontWeight: 600 },
+  list: { listStyle: "none", margin: 0, padding: 0, maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" },
+  runRow: { padding: "8px 4px 2px" },
+  divider: { height: 1, background: "var(--border)", margin: "6px 0" },
+  configure: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+    padding: "8px 10px",
+    border: "none",
+    borderRadius: 6,
+    background: "transparent",
+    color: "var(--text-secondary)",
+    fontSize: 13,
+    fontWeight: 500,
+    textAlign: "left",
+    cursor: "pointer",
+  },
+} satisfies Record<string, CSSProperties>;

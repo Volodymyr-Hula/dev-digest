@@ -54,7 +54,8 @@ flowchart TB
     polling["polling<br/>/repos/:id/poll"]
   end
   subgraph Review["Review & runs"]
-    reviews["reviews<br/>/pulls/:id/review · /reviews · /findings/:id/(accept|dismiss)<br/>/runs/:id/(events|trace)"]
+    reviews["reviews<br/>/pulls/:id/review · /reviews · /findings/:id/(accept|dismiss|learn)<br/>/runs/:id/(events|trace)"]
+    multiAgent["multi-agent (reads)<br/>/multi-agent-runs/:id · /pulls/:id/multi-agent · /agents/run-estimates"]
     brief["brief<br/>GET · POST /pulls/:id/brief"]
   end
   subgraph Agents["Agents"]
@@ -81,6 +82,7 @@ flowchart TB
 
 PR Brief (`modules/brief`): `GET /pulls/:id/brief` returns `{ brief, stale }` and never calls a model; `POST /pulls/:id/brief` (no body, 10/min) makes one structured call with the `risk_brief` feature model, stores the brief in `pr_brief` and records an `agent_runs` row with `kind='brief'` and `attempts` (migration 0018). Errors: 404 `not_found`, 500 `config_error`, 502 `external_service_error`, 504 `brief_timeout`. Details: [docs/architecture.md](docs/architecture.md#pr-brief).
 
+Multi-agent review (`modules/multi-agent`): `POST /pulls/:id/review {agentIds: [1–20 uuids]}` starts one multi-agent run whose agents run at most 4 at a time (`modules/reviews`). `GET /multi-agent-runs/:id` returns one column per agent plus the location groups where agents agree or disagree, `GET /pulls/:id/multi-agent` the PR's latest run, `GET /agents/run-estimates` the mean duration and cost per agent. `POST /findings/:id/learn` stores a finding as a `memory` entry. The reads call no model. Details: [specs/review-flow.md](specs/review-flow.md#multi-agent-reads-modulesmulti-agent).
 Export to CI (`modules/ci`): an agent, its skills, the built `agent-runner` and a generated workflow reach a target repository as a setup PR from `devdigest/ci` or as a zip. Results are pulled: `POST /ci-runs/sync` reads workflow runs and artifacts from GitHub and stores a result only when it matches GitHub's own data; no route accepts a result. Details: [specs/ci.md](specs/ci.md), user guide: [../docs/export-to-ci.md](../docs/export-to-ci.md).
 
 Agent evals (`modules/evals`): cases are frozen diffs with one expectation (from an accepted or dismissed finding, or hand-written). `POST /agents/:id/eval-runs` `{trials: 1–5}` freezes the active cases and the agent configuration into an `eval_runs` row, answers at once and runs the executions in the background (3 at a time, one set run per agent). Scoring is code only: recall, precision, citation accuracy. A boot reaper fails runs left running. Details: [specs/agent-evals.md](specs/agent-evals.md), [docs/architecture.md](docs/architecture.md).

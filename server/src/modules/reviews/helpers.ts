@@ -2,7 +2,6 @@
  * Pure helpers for the review service (side-effect free; operate purely on
  * their arguments — no DB / network / `this`).
  */
-import type { Finding } from '@devdigest/shared';
 import type { FindingRow, PullRow, ReviewRow } from './repository.js';
 
 // reduceReviews + sliceDiff live in @devdigest/reviewer-core (pure engine logic
@@ -10,15 +9,10 @@ import type { FindingRow, PullRow, ReviewRow } from './repository.js';
 export { reduceReviews, sliceDiff } from '@devdigest/reviewer-core';
 // Shared with the evals module, so it lives in platform/; re-exported for existing imports.
 export { renderSkillsForPrompt, type PromptSkill } from '../../platform/skill-prompt.js';
+// Shared with the multi-agent module.
+export { findingRowToDto, type ReviewDtoFinding };
+import { findingRowToDto, type ReviewDtoFinding } from '../../platform/finding-dto.js';
 import { REVIEW_TASK_RULES } from './constants.js';
-
-export interface ReviewDtoFinding extends Finding {
-  review_id: string;
-  accepted_at: string | null;
-  dismissed_at: string | null;
-  /** The eval case created from this finding, if one exists. */
-  eval_case_id: string | null;
-}
 
 export interface ReviewDto {
   id: string;
@@ -36,33 +30,12 @@ export interface ReviewDto {
   findings: ReviewDtoFinding[];
 }
 
-export function findingRowToDto(row: FindingRow, evalCaseId: string | null = null): ReviewDtoFinding {
-  return {
-    id: row.id,
-    severity: row.severity as Finding['severity'],
-    category: row.category as Finding['category'],
-    title: row.title,
-    file: row.file,
-    start_line: row.startLine,
-    end_line: row.endLine,
-    rationale: row.rationale,
-    suggestion: row.suggestion ?? null,
-    confidence: row.confidence,
-    kind: (row.kind as Finding['kind']) ?? 'finding',
-    trifecta_components: (row.trifectaComponents as Finding['trifecta_components']) ?? null,
-    evidence: null,
-    review_id: row.reviewId,
-    accepted_at: row.acceptedAt?.toISOString() ?? null,
-    dismissed_at: row.dismissedAt?.toISOString() ?? null,
-    eval_case_id: evalCaseId,
-  };
-}
-
 export function reviewToDto(
   review: ReviewRow,
   findings: FindingRow[],
   agentName?: string | null,
   evalCaseIds: ReadonlyMap<string, string> = new Map(),
+  memoryIds: ReadonlyMap<string, string> = new Map(),
 ): ReviewDto {
   return {
     id: review.id,
@@ -76,7 +49,9 @@ export function reviewToDto(
     score: review.score,
     model: review.model,
     created_at: review.createdAt.toISOString(),
-    findings: findings.map((f) => findingRowToDto(f, evalCaseIds.get(f.id) ?? null)),
+    findings: findings.map((f) =>
+      findingRowToDto(f, evalCaseIds.get(f.id) ?? null, memoryIds.get(f.id) ?? null),
+    ),
   };
 }
 

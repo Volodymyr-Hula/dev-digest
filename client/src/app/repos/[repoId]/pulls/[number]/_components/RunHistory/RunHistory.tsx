@@ -24,6 +24,9 @@ type Outcome = { key: string; color: string; bg: string; icon: IconName };
 
 function outcomeOf(run: RunSummary): Outcome {
   const status = run.status ?? "";
+  // Without this branch a queued run would fall through to "approved".
+  if (status === "queued")
+    return { key: "queued", color: "var(--text-muted)", bg: "var(--bg-hover)", icon: "Clock" };
   if (status === "running")
     return { key: "running", color: "var(--accent)", bg: "var(--accent-bg)", icon: "RefreshCw" };
   if (status === "failed")
@@ -227,7 +230,7 @@ export function RunHistory({
             >
               <Icon.FileText size={13} />
             </button>
-            {onDelete && r.status !== "running" && (
+            {onDelete && r.status !== "running" && r.status !== "queued" && (
               <span
                 role="button"
                 aria-label={t("timeline.deleteRun")}

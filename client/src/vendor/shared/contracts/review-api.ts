@@ -18,6 +18,8 @@ export const FindingRecord = Finding.extend({
   dismissed_at: z.string().nullable(),
   /** The eval case created from this finding, if one exists. */
   eval_case_id: z.string().nullish(),
+  /** The memory entry learned from this finding, if one exists. */
+  memory_id: z.string().nullish(),
 });
 export type FindingRecord = z.infer<typeof FindingRecord>;
 
@@ -53,6 +55,8 @@ export type ReviewRunTarget = z.infer<typeof ReviewRunTarget>;
 
 export const ReviewRunResponse = z.object({
   pr_id: z.string(),
+  /** The parent run when the request named `agentIds`; null for `agentId` / `all`. */
+  multi_agent_run_id: z.string().nullable(),
   runs: z.array(ReviewRunTarget),
   reviews: z.array(ReviewRecord),
 });

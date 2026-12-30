@@ -12,7 +12,7 @@ The whole app is effectively client-rendered; the server side is a thin shell.
 | `src/app/agents/page.tsx`, `src/app/settings/[section]/page.tsx` | **Server** — no directive, only render a client view. | `agents/page.tsx:5-7`, `settings/[section]/page.tsx:5-7` |
 | Every other `page.tsx` (`/`, `/onboarding`, `/repos/:repoId/pulls`, `…/:number`, `/agents/:id`) | **Client** — `"use client"` at the page itself because they read `useParams` / `useSearchParams` / `useRouter` and call query hooks. | first lines of each file |
 | `src/lib/providers.tsx`, `repo-context.tsx`, `theme.tsx`, `toast.tsx`, `lib/hooks/*.ts` | **Client** (state, context, TanStack Query). | `"use client"` at top |
-| `src/components/**`, `_components/**` | **Client** — every `.tsx` carries the directive except `RunTraceDrawer/_components/atoms.tsx` (pure presentational, imported only by client files, so it is client by inheritance). | `grep -L "use client"` |
+| `src/components/**`, `_components/**` | **Client** — every `.tsx` carries the directive except `run-trace-drawer/_components/atoms.tsx` (pure presentational, imported only by client files, so it is client by inheritance). | `grep -L "use client"` |
 | `src/i18n/request.ts` | Server-only (`node:fs`). | `request.ts:3-4` |
 
 Why `'use client'` sits so high:
@@ -79,9 +79,13 @@ Rules the code follows:
 | `["pulls", repoId]` | `usePulls` core:102, polls 60 s | `useRefreshRepo` (88) |
 | `["pull", prId]` | `usePullDetail` core:114 | nothing in code |
 | `["agents"]`, `["agent", id]` | `useAgents`, `useAgent` | create/update/delete (agents:38,66,77); update also **sets** `["agent", id]` (67); delete **removes** it (78) |
-| `["reviews", prId]` | `usePrReviews` reviews:51 | `useDeleteRun` (68), `useDeleteReview` (85), `useRunReview` (133), `useFindingAction` (158, only if `prId` passed) |
-| `["pr-runs", prId]` | `usePrRuns` reviews:40, polls 4 s while any run `running` | `useDeleteRun` (67); page `invalidateRunHistory` on run done |
-| `["pr-active-runs", prId]` | `usePrActiveRuns` reviews:28, polls 4 s while non-empty | page `invalidateActiveRuns` (after run start / run done) |
+| `["reviews", prId]` | `usePrReviews` reviews:51 | `useDeleteRun`, `useDeleteReview`, `useFindingAction` (only if `prId` passed), `invalidateRunResults` |
+| `["pr-runs", prId]` | `usePrRuns` reviews:40, polls 4 s while any run `queued` or `running` | `useDeleteRun`, `invalidateRunResults` |
+| `["pr-active-runs", prId]` | `usePrActiveRuns` reviews:28, polls 4 s while non-empty | `invalidateRunResults` |
+| `["smart-diff", prId]` | `useSmartDiff` (`GET /pulls/:id/smart-diff`); key helper `smartDiffKey` | `invalidateRunResults` |
+| `["agent-run-estimates"]` | `useAgentRunEstimates` (`multi-agent.ts`; `GET /agents/run-estimates`) | nothing |
+| `["multi-agent-latest", prId]` | `useLatestMultiAgentRun` (`GET /pulls/:id/multi-agent`; `enabled` only with a `prId`) | `useStartMultiAgentRun` |
+| `["multi-agent-run", id]` | `useMultiAgentRun` (`GET /multi-agent-runs/:id`), polls 2 s while a column is `queued` or `running` | `useFindingAction` and the eval-case mutations (`invalidateFindings`), by prefix |
 | `["pr-comments", prId]` | `usePrComments` reviews:91 | `useCreatePrComment` (113) |
 | `["run-trace", runId]` | `useRunTrace` trace:12, `retry: false` | nothing |
 | `["pr-intent", prId]` | `usePrIntent` intent:12 (`GET /pulls/:id/intent`, never calls the LLM; `enabled` only with a `prId`) | `useUpdatePrIntent` (intent:25, `PUT`) and `useDerivePrIntent` (intent:33, `POST …/derive`) both `invalidateQueries` on success |
@@ -103,8 +107,9 @@ Two complementary channels, both keyed on the server's `agent_runs` rows:
 
 - **Polling = source of truth for "is a run in flight".** `usePrActiveRuns` returns `GET /pulls/:id/runs/active`; it refetches every 4 s while the list is non-empty and stops when empty (`reviews.ts:33`). The PR page derives `liveRunIds` / `reviewRunning` from it (`[number]/page.tsx:48-49`), so state survives reload and device change. `usePrRuns` does the same for the timeline (`reviews.ts:45-46`).
 - **SSE = the live log only.** `useRunEvents(runIds)` (`reviews.ts:168`) opens one `EventSource` per run at `${API_BASE}/runs/:id/events`, listens on default `message` plus named `info|tool|result|error` events (`reviews.ts:197-199`), accumulates `RunEvent[]`, and sets `running=false` when all streams error/close (`reviews.ts:200-204`). An `error`-kind event also raises a toast (`reviews.ts:189`), because runtime agent failures never pass through the query/mutation error handlers. Non-JSON frames are ignored.
-- **Completion handoff.** `RunStatus` renders the stream via `LiveLogStream` and calls `onDone` on the `running` true→false edge (`RunStatus.tsx`, effect on `running`). The page's `onRunDone` then invalidates active-runs and run-history and refetches reviews (`[number]/page.tsx:156-160`) — that is how the final findings appear without reload.
-- Note: `RunTraceDrawer` can stream too (`useRunEvents(running ? [runId] : [])`, `RunTraceDrawer.tsx:46`), but the PR page never passes `running`, so the drawer there always shows the persisted trace (`[number]/page.tsx:175-181`).
+- **Completion handoff.** `RunStatus` renders the stream via `LiveLogStream` and calls `onDone` on the `running` true→false edge (`RunStatus.tsx`, effect on `running`). The page's `onRunDone` then calls `invalidateRunResults` (`reviews.ts`: active runs, run history, reviews, smart diff) — that is how the final findings appear without reload. The stream is open only on the Agent runs tab, so the same helper also runs when a run leaves the polled `usePrActiveRuns` list (any tab), when an agent run in `useMultiAgentRun` finishes or is already finished on load (results page), and when `useStartMultiAgentRun` succeeds (the run may end while no page watches it).
+- `RunTraceDrawer` (`components/run-trace-drawer`, shared by the PR page and the multi-agent results page) can stream too (`useRunEvents(running ? [runId] : [])`). The PR page never passes `running`, so the drawer there always shows the persisted trace.
+- The multi-agent results page follows a run by polling only and passes `running` to its single drawer. One stream per agent would use up the browser's ~6 HTTP/1.1 connections per host.
 - CSP `connect-src` allows only `'self'` + `API_BASE` (`next.config.mjs`), which covers both fetch and `EventSource`.
 
 ## Agent evals
@@ -115,7 +120,7 @@ Where it shows:
 
 - `/eval` (`app/eval/`): `EvalDashboardView` (latest run per agent in `AgentEvalTable`, `RecentRuns`, "Run all agents" through `RunEvalsDialog`). `/eval/agents/:id` (`app/eval/agents/[id]/`): trend chart, run history, run detail, compare modal and a drop banner. The period (`?days=`: 7, 30 or 90, default 30 — `EVAL_PERIODS` in `src/lib/eval-format.ts`) is parsed by `parseDays` in `app/eval/agents/[id]/helpers.ts`, and `withParam` rewrites one search param and keeps the others.
 - Agent editor, `?tab=evals` (`EvalsTab`): metric cards, case list, "Run all evals" with a progress bar from the polled dashboard's `running` run, and Cancel. `useRefetchOnRunProgress` refetches the case list when the running run's `executions_done` changes, so each case's last result follows the run.
-- PR page: `FindingEvalCases` wraps the findings and diff and provides `EvalCaseContext` (`components/finding-card/EvalCaseContext.tsx`). A `FindingCard` shows "Turn into eval case" / "View eval case" only inside that provider, so cards rendered elsewhere need no `QueryClient`. A new draft case opens in `CaseEditor`; an active one flips the button after the `["reviews"]` refetch.
+- PR page and multi-agent results page: `FindingEvalCases` (`components/finding-eval-cases`) wraps the findings (and the diff) and provides `EvalCaseContext` (`components/finding-card/EvalCaseContext.tsx`). A `FindingCard` shows "Turn into eval case" / "View eval case" only inside that provider, so cards rendered elsewhere need no `QueryClient`. A new draft case opens in `CaseEditor`; an active one flips the button after the `["reviews"]` refetch.
 
 Shared pieces in `src/components/`: `eval-case-editor` (`CaseEditor`, used by the agent tab and the PR page), `run-evals-dialog` (trials 1-5, default 1, `MIN/MAX/DEFAULT_EVAL_TRIALS`), `eval-metric-cards`, `eval-run-status` (`EvalRunStatusBadge`) and `focus-modal` (`FocusModal`: the design-system `Modal` plus focus-in, Tab cycling and Escape for the topmost modal only). Strings are in the `eval` namespace (`messages/en/eval.json`, registered in `src/test/intl.tsx`).
 

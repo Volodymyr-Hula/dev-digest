@@ -4,13 +4,16 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## What Works
 <!-- approaches and solutions that proved effective here -->
-- **Inject a failure in an it-test by `vi.spyOn(app.container.reviewRepo, …)`** — services built in Container getters hold the same repo instance, so spying on it reaches the service without an override slot. Evidence: `test/smart-diff.it.test.ts` FR-003 case; `src/platform/container.ts` `smartDiffService` getter. (2026-11-27)
+- **Inject a failure in an it-test by `vi.spyOn(app.container.reviewRepo, …)`** — services built in Container getters hold the same repo instance, so spying on it reaches the service without an override slot. Exception: `ReviewService` builds its own `ReviewRepository`, so for the reviews module spy on `ReviewRepository.prototype` (`src/modules/reviews/service.ts` constructor; `test/reviews-multi.it.test.ts`). Evidence: `test/smart-diff.it.test.ts` FR-003 case; `src/platform/container.ts` `smartDiffService` getter. (2026-11-27)
 
 ## What Doesn't Work
 <!-- dead ends and antipatterns, each with why it failed; the most valuable section -->
 
 ## Codebase Patterns
 <!-- unwritten conventions and architectural decisions, with the reason -->
+- **Expect `git diff base...head` to fail on a real imported repo, so the PR files from GitHub are the reviewer's usual diff source** — clones are shallow (`CLONE_DEPTH=1`) and have no merge base; mocks (`MockGitClient.diff`) always succeed and hide it. In tests of the review path also run the cases where git fails and `pr_files` is empty, or holds the files of an older head. Evidence: `src/modules/reviews/diff-loader.ts`; run log `Diff ready — 0 changed file(s)` on a PR started from Configure run. (2026-12-26)
+- **Don't import runtime code into `modules/evals/scorer.ts`, not even a pure helper from `platform/`** — `test/evals-scorer.test.ts` "purity of the scorer" (SPEC-04 AC-074) allows only `import type` from `@devdigest/shared` and `./types.js`. Keep a copy of the rule and tie the two with a parity test, as `test/finding-location.test.ts` does for `matches` ↔ `sharesLine`. (2026-12-24)
+- **Assert run columns written by the executor through a real `POST /pulls/:id/review`, not through rows the test inserted** — `finished_at` and `agent_name` were covered only by inserted rows, so nothing would have failed if the code stopped writing them. Evidence: `test/multi-agent.it.test.ts` vs `test/reviews-multi.it.test.ts`. (2026-12-24)
 - **Bump `WORKFLOW_VERSION` (`src/modules/ci/constants.ts`) with every change to the generated workflow text** — nothing else marks existing installations "Outdated": the hash comparison covers only the agent's own files and the runner. Evidence: `src/modules/ci/service.ts` `listInstallations`. (2026-12-24)
 - **Keep the `branches: [<default branch>]` filter in the exported workflow** — the job ends green when the base has no DevDigest files, and retargeting a PR fires only `edited`, so without the filter a PR could earn the required check on another base and carry it to the default branch (GitHub behaviour inferred by the security review, not run live). Evidence: `src/modules/ci/workflow.ts` `buildWorkflow`; `test/ci-workflow.test.ts` G-03 case. (2026-12-24)
 - **Never filter a CI job by event inside the shared workflow** — a job skipped by `if` reports success, also for a required check, so a per-agent event filter could unblock a PR the same check had failed; events are therefore the union over all agents. Evidence: `src/modules/ci/workflow.ts` `buildWorkflow`; docs.github.com "Using conditions to control job execution". (2026-12-24)
@@ -42,12 +45,15 @@ Maintained via the `engineering-insights` skill (`.claude/skills/engineering-ins
 
 ## Recurring Errors & Fixes
 <!-- exact error text → cause → fix -->
+- **When it-tests report `skipped` or `startPg(): no shared Postgres (pgAdminUrl is empty)` although Docker is up, time `docker info`** — `dockerReachable()` / `dockerAvailable()` allow it 5 s and treat a timeout as "no Docker", so on a loaded Windows machine (12 s measured) whole files skip silently and the run can still look green. Check that `skipped` is 0; put a faster `docker.cmd` first on PATH whose `info` pings `GET /_ping` on `//./pipe/dockerDesktopLinuxEngine`. Evidence: `test/helpers/pg-global-setup.ts`, `test/helpers/pg.ts`; first baseline run `178 skipped`. (2026-12-24)
 - **Use `safeParse` + a plain `Error` for a service-level response-shape guard, not `.parse`** — `app.ts` maps every ZodError to `422 validation_error`, so a broken response would look like a client mistake instead of `500 internal_error`. Evidence: `src/app.ts:157-158`; `src/modules/smart-diff/service.ts`; `test/smart-diff.it.test.ts` FR-003 case. (2026-11-27)
 - **Check `agent_runs.provider` before blaming OpenRouter for a `400 {"type":"error",…,"request_id":"req_…"}`** — that body shape is the Anthropic SDK talking to Anthropic directly, i.e. the agent was on `provider=anthropic`. `tool_choice: type "tool" and "any" are not supported for this model.` comes from `AnthropicProvider.completeStructured` forcing `tool_choice: {type:'tool'}`, which Claude Sonnet 5.5 / Opus 5.5 / Fable 5.1+ reject (they also reject non-default `temperature`, which the adapter sends as 0). Fix: `output_config.format` json_schema instead of a forced tool; SDK `@anthropic-ai/sdk` 0.33.1 predates it. Evidence: `src/adapters/llm/anthropic.ts:107,115`; `select provider, model, error from agent_runs order by ran_at desc`. (2026-11-20)
 - **Give a canned `MockGitHubClient({ pathPulls })` test exactly the PR files the canned data covers** — `listPullsTouchingPaths` returns `DEFAULT_PATH_PULLS` (#101/#102/#103) for any path without canned data, so extra changed files leak those PRs into the history (`expected [43,5], received [101,102,43,5]`). Use `makeReads({ files: [thatPath] })`. Evidence: `src/adapters/mocks.ts:274`; `test/blast-radius-prior-prs.test.ts` first run. (2026-12-01)
 
 ## Session Notes
 <!-- one dated line per session that produced an entry above -->
+- 2026-12-26 — empty diff approved by all agents (GitHub import in `loadDiff`, `PullDetailService`) → shallow-clone diff entry.
+- 2026-12-24 — multi-agent review backend (SPEC-05) → docker info timeout, scorer purity, executor-written columns, ReviewRepository spy exception.
 - 2026-12-24 — Export to CI (`modules/ci`, GitHub Actions reads in the adapter) → workflow version, no per-job event filter, Octokit test setup, log capture.
 - 2026-12-13 — agent evals implementation (`modules/evals`) → Drizzle error leak, DB-safe model text, reapers in it-tests.
 - 2026-12-13 — agent evals spec + plan (SPEC-04) → pasted-diff parser traps.

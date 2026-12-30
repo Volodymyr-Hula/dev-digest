@@ -1,4 +1,7 @@
 /** Constants for RunReviewDropdown. */
 
-/** Dropdown menu width (px). */
-export const DROPDOWN_WIDTH = 250;
+/** Popover width (px). */
+export const POPOVER_WIDTH = 290;
+
+/** The agent list scrolls beyond this height (px). */
+export const LIST_MAX_HEIGHT = 280;
